@@ -268,6 +268,9 @@
         }
         if (dest !== t.loc) put(dest, r.pieces.filter(p => p.btc > EPS));
         else put(t.loc, r.pieces.filter(p => p.btc > EPS));
+      } else if (t.type === 'fee') { // Abgang ohne Erlös (Netzwerkgebühren, Korrektur)
+        const r = take(t.loc, t.btc);
+        if (r.missing) warnings.push({ id: t.id, msg: 'Abgang ' + t.date.slice(0, 10) + ' bei ' + t.loc + ': ' + r.missing.toFixed(8) + ' BTC ohne Bestand' });
       } else if (t.type === 'transfer') { // manuell: from loc -> to
         const r = take(t.loc, t.btc + (t.feeBtc || 0));
         if (r.missing) warnings.push({ id: t.id, msg: 'Transfer ' + t.date.slice(0, 10) + ': ' + r.missing.toFixed(8) + ' BTC fehlen bei ' + t.loc });

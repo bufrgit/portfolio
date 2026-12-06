@@ -302,7 +302,7 @@
 
   // ---------- Verlauf ----------
   let histLimit = 60;
-  const TYPE = { buy: 'Kauf', sell: 'Verkauf', in: 'Einzahlung', out: 'Auszahlung', income: 'Reward', transfer: 'Transfer' };
+  const TYPE = { buy: 'Kauf', sell: 'Verkauf', in: 'Einzahlung', out: 'Auszahlung', income: 'Reward', transfer: 'Transfer', fee: 'Abgang' };
   function vHistory() {
     const txs = S.txs.slice().sort((a, b) => a.date < b.date ? 1 : -1);
     const saleById = {}; R.sales.forEach(s => { saleById[s.id] = s; });
@@ -316,7 +316,7 @@
       const s = saleById[t.id];
       if (s && s.btcTaxable > 1e-9) detail += ' stpfl. ' + fEur(s.gainTaxable, 0);
       if (t.note) detail += ' ' + t.note;
-      const sgn = { buy: '+', income: '+', in: '+', sell: '−', out: '−', transfer: '' }[t.type];
+      const sgn = { buy: '+', income: '+', in: '+', sell: '−', out: '−', transfer: '', fee: '−' }[t.type];
       h += `<div class="row tx" style="${sup ? 'opacity:.45' : ''}"><div><div><b>${TYPE[t.type] || t.type}</b> <span class="mut sm">${t.loc}</span>${t.src === 'manual' ? ' <span class="pill">manuell</span>' : ''}${sup ? ' <span class="pill">durch Import ersetzt</span>' : ''}</div>
         <div class="mut sm">${fDate(t.date)} ${esc(detail)}</div></div>
         <div class="r"><div>${sgn}${fBtc(t.btc)}</div><div class="mut sm">${t.eur !== undefined && t.eur !== null ? fEur(t.eur) : ''}</div>
@@ -351,6 +351,7 @@
       <div class="card"><h2>Coinomi-Wallet</h2>
       <label>Tatsächlicher Stand in BTC (zum Abgleich)</label>
       <input id="sCoin" inputmode="decimal" value="${st.coinomiBalance !== null && st.coinomiBalance !== undefined ? String(st.coinomiBalance).replace('.', ',') : ''}" placeholder="z. B. 0,32943702">
+      ${coinDiffBtn()}
       <div class="mut sm" style="margin-top:6px">Berechnet: ${fBtc(R.perLoc.Coinomi ? R.perLoc.Coinomi.btc : 0)} BTC. Auszahlungen ohne Gegenstück bei einer anderen Börse landen rechnerisch hier, Einzahlungen ohne Gegenstück kommen von hier.</div></div>
 
       <div class="card"><h2>Einstellungen</h2>
@@ -364,6 +365,18 @@
       <div class="card"><h2>Daten</h2>
       <div class="mut sm">Alles liegt nur in diesem Browser auf deinem Handy. Kein Server, kein Konto.</div>
       <button class="b w danger" id="bWipe">Alle Daten löschen</button></div>`;
+  }
+  function coinDiffBtn() {
+    const st = S.settings; if (st.coinomiBalance === null || st.coinomiBalance === undefined || st.coinomiBalance === '') return '';
+    const d = (R.perLoc.Coinomi ? R.perLoc.Coinomi.btc : 0) - st.coinomiBalance;
+    if (d <= 1e-8) return '';
+    return `<button class="b w" onclick="APP.bookDiff(${d})">Differenz ${fBtc(d)} BTC als Abgang ausbuchen</button>
+      <div class="mut sm" style="margin-top:4px">Bucht die fehlenden BTC bei Coinomi als Abgang ohne Erlös aus (z. B. Netzwerkgebühren), die ältesten zuerst. Lässt sich im Verlauf wieder löschen.</div>`;
+  }
+  function bookDiff(d) {
+    if (!confirm(fBtc(d) + ' BTC bei Coinomi als Abgang ausbuchen?')) return;
+    addTx({ type: 'fee', loc: 'Coinomi', btc: Math.round(d * 1e8) / 1e8, date: new Date().toISOString(), keep: true, note: 'Abgleich Coinomi' });
+    toast('Ausgebucht'); render();
   }
   function bindMore() {
     const $ = id => document.getElementById(id);
@@ -431,7 +444,7 @@
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
   };
 
-  window.APP = { go, backup, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
+  window.APP = { go, backup, bookDiff, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
 
   render();
   fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
