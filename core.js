@@ -204,6 +204,7 @@
     });
 
     const lots = {}; LOCS.forEach(l => { lots[l] = []; });
+    const timeline = [];
     const sales = [];
     let lotSeq = 0;
 
@@ -289,6 +290,11 @@
         }
         put(t.loc, r.pieces);
       }
+      if (opts.timeline) {
+        let b = 0, c = 0;
+        Object.keys(lots).forEach(l => lots[l].forEach(x => { b += x.btc; if (x.cpb !== null) c += x.cpb * x.btc; }));
+        timeline.push({ t: +new Date(t.date), btc: b, cost: c });
+      }
     });
 
     // Offene Lose
@@ -313,7 +319,7 @@
       };
     });
 
-    return { lots: openLots, perLoc, sales, warnings, superseded, matchedIn, destOf, srcOf, txs };
+    return { lots: openLots, perLoc, sales, warnings, superseded, matchedIn, destOf, srcOf, txs, timeline };
   }
 
   // Schnellkauf: Betrag inkl. Gebühr → Gebühr und BTC

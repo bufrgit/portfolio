@@ -81,9 +81,140 @@
     return need.length;
   }
 
+  // ---------- Historische Kurse (für den Chart) ----------
+  const HKEY = 'pf.hist';
+  let hist = null; // [[ms, preis], ...] aufsteigend
+  try { hist = JSON.parse(localStorage.getItem(HKEY)); } catch (e) { hist = null; }
+  let histLoading = false;
+  async function loadHistory(force) {
+    if (histLoading) return;
+    if (!force && hist && hist.fetched && Date.now() - hist.fetched < 6 * 36e5) return;
+    histLoading = true;
+    const pts = {};
+    const add = (ms, p) => { if (p > 0) pts[ms] = p; };
+    try { // Kraken: wöchentlich (bis ~13 Jahre) und täglich (~2 Jahre)
+      for (const iv of [10080, 1440, 60]) {
+        const j = await fetchJSON('https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=' + iv);
+        Object.values(j.result).forEach(v => { if (Array.isArray(v)) v.forEach(c => add(c[0] * 1000, parseFloat(c[4]))); });
+      }
+    } catch (e) { /* Ersatzquelle */ }
+    if (Object.keys(pts).length < 30) {
+      try { (await fetchJSON('https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=365&interval=daily')).prices.forEach(p => add(p[0], p[1])); } catch (e) { /* weiter */ }
+    }
+    if (Object.keys(pts).length < 30) {
+      try { (await fetchJSON('https://api.exchange.coinbase.com/products/BTC-EUR/candles?granularity=86400')).forEach(c => add(c[0] * 1000, c[4])); } catch (e) { /* weiter */ }
+    }
+    if (Object.keys(pts).length >= 30 && Object.keys(pts).map(Number).filter(t => t > Date.now() - 864e5).length < 6) {
+      try { (await fetchJSON('https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=1')).prices.forEach(p => add(p[0], p[1])); } catch (e) { /* weiter */ }
+    }
+    const arr = Object.keys(pts).map(Number).sort((a, b) => a - b).map(t => [t, pts[t]]);
+    if (arr.length >= 30) { hist = { fetched: Date.now(), p: arr }; try { localStorage.setItem(HKEY, JSON.stringify(hist)); } catch (e) { /* voll */ } }
+    histLoading = false;
+    if (view === 'overview') render();
+  }
+
+  // ---------- Chart ----------
+  let chartRange = '1J';
+  const RANGES = { '24h': 1, '1M': 31, '1J': 366, '5J': 1827, 'Alle': 1e5 };
+  const COL_VAL = 'var(--c-val)', COL_INV = 'var(--c-inv)';
+  function chartSeries() {
+    if (!hist || !hist.p || !R.timeline.length) return null;
+    const tl = R.timeline, P = hist.p;
+    const days = RANGES[chartRange];
+    const end = Date.now();
+    let start = Math.max(end - days * 864e5, tl[0].t, P[0][0]);
+    const span = end - start;
+    const step = chartRange === '24h' ? 36e5 / 4 : span > 2 * 365 * 864e5 ? 7 * 864e5 : 864e5;
+    const out = [];
+    let i = 0, j = 0;
+    for (let t = start; t <= end + 1; t += step) {
+      while (i + 1 < tl.length && tl[i + 1].t <= t) i++;
+      while (j + 1 < P.length && P[j + 1][0] <= t) j++;
+      if (tl[i].t > t) continue;
+      const p = P[j][1];
+      out.push({ t, v: tl[i].btc * p, c: tl[i].cost, btc: tl[i].btc, p });
+    }
+    if (price) { const last = tl[tl.length - 1]; out.push({ t: end, v: last.btc * price, c: last.cost, btc: last.btc, p: price }); }
+    return out.length > 1 ? out : null;
+  }
+  const fK = v => Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' T€' : Math.round(v) + ' €';
+  function vChart() {
+    const ranges = Object.keys(RANGES).map(r => `<button class="${r === chartRange ? 'on' : ''}" onclick="APP.range('${r}')">${r}</button>`).join('');
+    const s = chartSeries();
+    let body;
+    if (!s) body = `<div class="mut sm" style="padding:30px 0;text-align:center">${histLoading || !hist ? 'Kursverlauf wird geladen…' : 'Keine Kursdaten verfügbar'}</div>`;
+    else {
+      const W = Math.max(280, Math.min(616, window.innerWidth) - 52), H = 210, pl = 2, pr = 2, pt = 8, pb = 22;
+      const t0 = s[0].t, t1 = s[s.length - 1].t;
+      const hiV = Math.max(...s.map(d => Math.max(d.v, d.c))), loV = Math.min(...s.map(d => Math.min(d.v, d.c)));
+      const pad = (hiV - loV) * 0.08 || hiV * 0.02;
+      const maxY = hiV + pad, minY = Math.max(0, loV - pad);
+      const x = t => pl + (t - t0) / (t1 - t0 || 1) * (W - pl - pr);
+      const y = v => pt + (1 - (v - minY) / (maxY - minY || 1)) * (H - pt - pb);
+      const path = k => s.map((d, i) => (i ? 'L' : 'M') + x(d.t).toFixed(1) + ',' + y(d[k]).toFixed(1)).join('');
+      const ticks = [0.25, 0.5, 0.75].map(f => minY + (maxY - minY) * f);
+      const grid = ticks.map(v => `<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)" stroke-width="1"/><text x="${W - 2}" y="${y(v) - 4}" text-anchor="end" style="fill:var(--mut)" font-size="11">${fK(v)}</text>`).join('');
+      const dl = ms => new Date(ms).toLocaleDateString('de-DE', chartRange === '24h' ? { hour: '2-digit', minute: '2-digit' } : /5J|Alle/.test(chartRange) ? { month: '2-digit', year: 'numeric' } : { day: '2-digit', month: '2-digit', year: '2-digit' });
+      const first = s[0], last = s[s.length - 1];
+      const chg = last.v - last.c;
+      body = `<div class="grid2" style="margin:6px 0 4px">
+          <div class="stat"><div class="l"><i class="sw" style="background:${COL_VAL}"></i>Depotwert</div><div class="v">${fEur(last.v, 0)}</div></div>
+          <div class="stat"><div class="l"><i class="sw" style="background:${COL_INV}"></i>Investiert (Einstand)</div><div class="v">${fEur(last.c, 0)}</div></div></div>
+        <div class="mut sm">Wertänderung im Zeitraum <span class="${sign(last.v - first.v)}">${fEur(last.v - first.v, 0)}</span> · G/V gesamt <span class="${sign(chg)}">${fEur(chg, 0)}</span></div>
+        <div style="position:relative">
+        <svg id="chart" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:8px;touch-action:pan-y">
+          <line x1="0" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--axis)" stroke-width="1"/>
+          ${grid}
+          <path d="${path('c')}" fill="none" style="stroke:${COL_INV}" stroke-width="2" stroke-linejoin="round"/>
+          <path d="${path('v')}" fill="none" style="stroke:${COL_VAL}" stroke-width="2" stroke-linejoin="round"/>
+          <line id="cx" y1="${pt}" y2="${H - pb}" style="stroke:var(--mut)" stroke-width="1" visibility="hidden"/>
+          <text x="2" y="${H - 6}" style="fill:var(--mut)" font-size="11">${dl(t0)}</text>
+          <text x="${W - 2}" y="${H - 6}" style="fill:var(--mut)" font-size="11" text-anchor="end">${dl(t1)}</text>
+        </svg>
+        <div id="ctip" class="ctip hide"></div></div>
+        <div class="mut sm" style="margin-top:4px">Antippen oder wischen für Details. Kurse: Kraken (stündlich/täglich/wöchentlich), Endpunkt live.</div>`;
+      chartData = { s, x, y, W };
+    }
+    return `<div class="card"><div class="seg">${ranges}</div>${body}</div>`;
+  }
+  let chartData = null, tipTimer = null;
+  function bindChart() {
+    const svg = document.getElementById('chart'); if (!svg || !chartData) return;
+    const tip = document.getElementById('ctip'), cx = document.getElementById('cx');
+    const show = e => {
+      const r = svg.getBoundingClientRect();
+      const px = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * chartData.W;
+      const { s, x } = chartData;
+      let best = s[0]; s.forEach(d => { if (Math.abs(x(d.t) - px) < Math.abs(x(best.t) - px)) best = d; });
+      cx.setAttribute('x1', x(best.t)); cx.setAttribute('x2', x(best.t)); cx.setAttribute('visibility', 'visible');
+      tip.innerHTML = `<b>${fDate(new Date(best.t).toISOString())}${chartRange === '24h' ? ' ' + new Date(best.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}</b><br>1 BTC ${fEur(best.p, 0)}<br><i class="sw" style="background:${COL_VAL}"></i>Wert ${fEur(best.v, 0)}<br><i class="sw" style="background:${COL_INV}"></i>Investiert ${fEur(best.c, 0)}<br>G/V <span class="${sign(best.v - best.c)}">${fEur(best.v - best.c, 0)}</span><br><span class="mut">${fBtcS(best.btc)} BTC</span>`;
+      tip.classList.remove('hide');
+      const left = x(best.t) / chartData.W * r.width;
+      tip.style.left = (left > r.width / 2 ? left - tip.offsetWidth - 10 : left + 10) + 'px';
+    };
+    const hide = () => { tip.classList.add('hide'); cx.setAttribute('visibility', 'hidden'); };
+    svg.addEventListener('pointerdown', show); svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) show(e); });
+    svg.addEventListener('touchmove', show, { passive: true });
+    svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+    svg.addEventListener('touchend', () => { clearTimeout(tipTimer); tipTimer = setTimeout(hide, 3000); });
+  }
+
   // ---------- Berechnung ----------
   let R = null;
-  function recompute() { R = C.compute(S.txs); }
+  function recompute() { R = C.compute(S.txs, { timeline: true }); }
+
+  // ---------- Hell / Dunkel ----------
+  function applyTheme() {
+    const t = S.settings.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    if (t === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+    document.getElementById('themeBtn').textContent = t === 'light' ? '☾' : '☀';
+    document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#f3f4f6' : '#121418';
+  }
+  document.getElementById('themeBtn').onclick = () => {
+    S.settings.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    save(); applyTheme();
+  };
+  applyTheme();
 
   // ---------- Navigation ----------
   let view = 'overview', addMode = 'buy';
@@ -103,6 +234,7 @@
     if (view === 'add') bindAdd();
     if (view === 'more') bindMore();
     if (view === 'history') bindHistory();
+    if (view === 'overview') { bindChart(); loadHistory(); }
   }
 
   // ---------- Übersicht ----------
@@ -126,6 +258,7 @@
       </div>
       <div class="bar"><i style="width:${tot.btc ? (tot.free / tot.btc * 100) : 0}%"></i></div>
       <div class="mut sm" style="margin-top:4px">${tot.btc ? Math.round(tot.free / tot.btc * 100) : 0} % älter als 1 Jahr${price ? ' · ' + fEur(tot.free * price, 0) : ''}</div></div>`;
+    h += vChart();
 
     h += `<div class="card"><h2>Nach Ort</h2>`;
     C.LOCS.forEach(l => {
@@ -444,7 +577,7 @@
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
   };
 
-  window.APP = { go, backup, bookDiff, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
+  window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
 
   render();
   fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
