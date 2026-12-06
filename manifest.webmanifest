@@ -1,7 +1,7 @@
 {
-  "name": "BTC Portfolio",
-  "short_name": "BTC",
-  "description": "Persönliches Bitcoin-Portfolio mit FIFO und Haltefrist",
+  "name": "Portfolio",
+  "short_name": "Portfolio",
+  "description": "Portfolio",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

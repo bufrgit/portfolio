@@ -1,8 +1,8 @@
-/* BTC Portfolio – Oberfläche. Alle Daten bleiben im Browser (localStorage). */
+/* Portfolio – Oberfläche. Alle Daten bleiben im Browser (localStorage). */
 (function () {
   'use strict';
   const C = window.Core;
-  const KEY = 'btcpf.v1';
+  const KEY = 'pf.v1';
   const DEFAULTS = {
     defaultAmount: 100, priceStep: 50, defaultLoc: 'BSDEX', sellLoc: 'Bitpanda',
     feeRates: { BSDEX: 0.35, Bitpanda: 0, Kraken: 0, Coinomi: 0 },
@@ -407,8 +407,8 @@
 
   // Backup
   async function backup() {
-    const data = JSON.stringify({ app: 'btc-portfolio', version: 1, exported: new Date().toISOString(), txs: S.txs, settings: S.settings }, null, 1);
-    const name = 'btc-portfolio-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    const data = JSON.stringify({ app: 'portfolio', version: 1, exported: new Date().toISOString(), txs: S.txs, settings: S.settings }, null, 1);
+    const name = 'portfolio-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     const file = new File([data], name, { type: 'application/json' });
     let ok = false;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -425,7 +425,7 @@
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try {
       const d = JSON.parse(await f.text());
-      if (d.app !== 'btc-portfolio' || !Array.isArray(d.txs)) throw new Error('keine Backup-Datei dieser App');
+      if (!['portfolio', 'btc-portfolio'].includes(d.app) || !Array.isArray(d.txs)) throw new Error('keine Backup-Datei dieser App');
       if (!confirm(`Backup vom ${fDate(d.exported)} mit ${d.txs.length} Einträgen laden? Die aktuellen Daten auf dem Gerät werden ersetzt.`)) return;
       S.txs = d.txs; S.settings = Object.assign({}, DEFAULTS, d.settings || {}); save(); render(); toast('Backup geladen');
     } catch (err) { toast('Fehler: ' + err.message, 4000); }

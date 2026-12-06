@@ -1,4 +1,4 @@
-/* BTC Portfolio – Kernlogik (Parser + FIFO-Engine). Läuft im Browser und in Node. */
+/* Portfolio – Kernlogik (Parser + FIFO-Engine). Läuft im Browser und in Node. */
 (function (root) {
   'use strict';
 
