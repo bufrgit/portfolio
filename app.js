@@ -425,7 +425,7 @@
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
     try {
       const d = JSON.parse(await f.text());
-      if (!['portfolio', 'btc-portfolio'].includes(d.app) || !Array.isArray(d.txs)) throw new Error('keine Backup-Datei dieser App');
+      if (d.app !== 'portfolio' || !Array.isArray(d.txs)) throw new Error('keine Backup-Datei dieser App');
       if (!confirm(`Backup vom ${fDate(d.exported)} mit ${d.txs.length} Einträgen laden? Die aktuellen Daten auf dem Gerät werden ersetzt.`)) return;
       S.txs = d.txs; S.settings = Object.assign({}, DEFAULTS, d.settings || {}); save(); render(); toast('Backup geladen');
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
