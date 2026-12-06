@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121418">
+<meta name="robots" content="noindex">
+<title>BTC Portfolio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#121418;--card:#1c1f26;--line:#2b2f38;--txt:#e9ebef;--mut:#9097a3;--acc:#f7931a;--pos:#3ec27a;--neg:#ef5b5b;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+main{padding:12px 12px calc(84px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 4px;max-width:640px;margin:0 auto}
+header h1{font-size:18px;margin:0}
+header .price{color:var(--mut);font-size:14px;text-align:right}
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin:10px 0}
+.big{font-size:30px;font-weight:700;letter-spacing:-.5px}
+.mut{color:var(--mut)}.sm{font-size:13px}.pos{color:var(--pos)}.neg{color:var(--neg)}.acc{color:var(--acc)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat .l{color:var(--mut);font-size:12px}.stat .v{font-size:17px;font-weight:600}
+h2{font-size:15px;margin:2px 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#0d0f12;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0 12px;font-size:12px}
+nav button b{display:block;font-size:21px;line-height:1.2;font-weight:400}
+nav button.on{color:var(--acc)}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
+input,select{width:100%;background:#0f1115;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:12px;font-size:18px}
+input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
+.stepper{display:flex;gap:8px}.stepper input{text-align:center;font-weight:600}
+.stepper button{min-width:58px}
+button.b{background:#2a2e37;color:var(--txt);border:0;border-radius:10px;padding:12px 14px;font-size:16px;font-weight:600}
+button.p{background:var(--acc);color:#111;width:100%;margin-top:16px;padding:15px}
+button.w{width:100%;margin-top:8px}
+button.danger{background:#3a1e20;color:#ff9b9b}
+.seg{display:flex;background:#0f1115;border-radius:10px;padding:3px;gap:3px;margin-bottom:6px}
+.seg button{flex:1;background:none;border:0;color:var(--mut);padding:9px;border-radius:8px;font-size:15px}
+.seg button.on{background:#2a2e37;color:var(--txt)}
+.pill{display:inline-block;font-size:11px;padding:2px 7px;border-radius:99px;background:#2a2e37;color:var(--mut)}
+.pill.free{background:#173a28;color:var(--pos)}.pill.wait{background:#3a2e17;color:#f3c26b}.pill.warn{background:#3a1e20;color:#ff9b9b}
+.calc{background:#0f1115;border-radius:10px;padding:10px 12px;margin-top:12px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#2a2e37;padding:10px 16px;border-radius:10px;box-shadow:0 4px 20px #0008;z-index:9;max-width:90%}
+.bar{height:8px;border-radius:4px;background:#0f1115;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--pos)}
+.hide{display:none}
+.tx{font-size:14px}.tx .r{text-align:right}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header><h1>₿ Portfolio</h1><div class="price" id="hdrPrice">–</div></header>
+<main id="view"></main>
+<nav id="nav">
+  <button data-v="overview" class="on"><b>◎</b>Übersicht</button>
+  <button data-v="add"><b>＋</b>Erfassen</button>
+  <button data-v="lots"><b>⧗</b>Steuer</button>
+  <button data-v="history"><b>☰</b>Verlauf</button>
+  <button data-v="more"><b>⋯</b>Mehr</button>
+</nav>
+<input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,*/*" multiple class="hide">
+<input type="file" id="fileBackup" accept=".json,application/json,*/*" class="hide">
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

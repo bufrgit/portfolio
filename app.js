@@ -1,0 +1,442 @@
+/* BTC Portfolio – Oberfläche. Alle Daten bleiben im Browser (localStorage). */
+(function () {
+  'use strict';
+  const C = window.Core;
+  const KEY = 'btcpf.v1';
+  const DEFAULTS = {
+    defaultAmount: 100, priceStep: 50, defaultLoc: 'BSDEX', sellLoc: 'Bitpanda',
+    feeRates: { BSDEX: 0.35, Bitpanda: 0, Kraken: 0, Coinomi: 0 },
+    coinomiBalance: null, coinomiBalanceDate: null
+  };
+
+  // ---------- Zustand ----------
+  let S = load();
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY)) || {};
+      s.txs = s.txs || [];
+      s.settings = Object.assign({}, DEFAULTS, s.settings || {});
+      s.settings.feeRates = Object.assign({}, DEFAULTS.feeRates, s.settings.feeRates || {});
+      return s;
+    } catch (e) { return { txs: [], settings: Object.assign({}, DEFAULTS) }; }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  // ---------- Format ----------
+  const fEur = (v, d = 2) => v === null || v === undefined || !isFinite(v) ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: d, maximumFractionDigits: d });
+  const fBtc = v => (v || 0).toLocaleString('de-DE', { minimumFractionDigits: 8, maximumFractionDigits: 8 });
+  const fBtcS = v => (v || 0).toLocaleString('de-DE', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const fPct = v => !isFinite(v) ? '–' : (v >= 0 ? '+' : '') + v.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+  const fDate = iso => new Date(iso).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const sign = v => v >= 0 ? 'pos' : 'neg';
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const parseNum = s => { s = String(s).trim().replace(/\s/g, ''); if (/,/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); return parseFloat(s); };
+  const localDT = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 6e4); return z.toISOString().slice(0, 16); };
+
+  function toast(msg, ms) {
+    const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2800);
+  }
+
+  // ---------- Kurs ----------
+  let price = S.lastPrice || null, priceTime = S.lastPriceTime || null;
+  async function fetchJSON(url) { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); return r.json(); }
+  async function fetchPrice() {
+    const sources = [
+      async () => (await fetchJSON('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur')).bitcoin.eur,
+      async () => parseFloat((await fetchJSON('https://api.coinbase.com/v2/prices/BTC-EUR/spot')).data.amount),
+      async () => { const j = await fetchJSON('https://api.kraken.com/0/public/Ticker?pair=XBTEUR'); return parseFloat(Object.values(j.result)[0].c[0]); }
+    ];
+    for (const s of sources) {
+      try { const p = await s(); if (p > 0) { price = p; priceTime = Date.now(); S.lastPrice = p; S.lastPriceTime = priceTime; save(); renderHeader(); return p; } } catch (e) { /* nächste Quelle */ }
+    }
+    return null;
+  }
+  function renderHeader() {
+    const el = document.getElementById('hdrPrice');
+    if (!price) { el.textContent = 'Kurs lädt…'; return; }
+    const age = (Date.now() - priceTime) / 6e4;
+    el.innerHTML = fEur(price, 0) + '<br><span class="sm">' + (age < 2 ? 'live' : 'vor ' + Math.round(age) + ' min') + '</span>';
+  }
+
+  // USD→EUR (EZB-Kurse über frankfurter.app) für Kraken-Zugänge ohne EUR-Gegenbuchung
+  async function resolveFx(txs) {
+    const need = txs.filter(t => (t.eur === undefined || t.eur === null) && t.usd !== undefined);
+    if (!need.length) return 0;
+    const dates = need.map(t => t.date.slice(0, 10)).sort();
+    let rates = null;
+    for (const host of ['https://api.frankfurter.dev/v1/', 'https://api.frankfurter.app/']) {
+      try { rates = (await fetchJSON(host + dates[0] + '..' + dates[dates.length - 1] + '?from=USD&to=EUR')).rates; break; } catch (e) { /* weiter */ }
+    }
+    const keys = rates ? Object.keys(rates).sort() : [];
+    need.forEach(t => {
+      const d = t.date.slice(0, 10);
+      let r = null;
+      for (let i = keys.length - 1; i >= 0; i--) if (keys[i] <= d) { r = rates[keys[i]].EUR; break; }
+      if (r === null && keys.length) r = rates[keys[0]].EUR;
+      if (r === null) { r = 0.92; t.eurEstimated = true; }
+      t.eur = t.usd * r; t.fx = r;
+    });
+    return need.length;
+  }
+
+  // ---------- Berechnung ----------
+  let R = null;
+  function recompute() { R = C.compute(S.txs); }
+
+  // ---------- Navigation ----------
+  let view = 'overview', addMode = 'buy';
+  document.getElementById('nav').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    go(b.dataset.v);
+  });
+  function go(v) {
+    view = v;
+    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    render(); window.scrollTo(0, 0);
+  }
+  function render() {
+    recompute(); renderHeader();
+    const el = document.getElementById('view');
+    el.innerHTML = ({ overview: vOverview, add: vAdd, lots: vLots, history: vHistory, more: vMore })[view]();
+    if (view === 'add') bindAdd();
+    if (view === 'more') bindMore();
+    if (view === 'history') bindHistory();
+  }
+
+  // ---------- Übersicht ----------
+  function vOverview() {
+    if (!S.txs.length) return `<div class="card"><div class="big">Willkommen</div>
+      <p class="mut">Noch keine Daten. Importiere deine CSV-Exporte von Kraken, Bitpanda und BSDEX oder lade ein Backup.</p>
+      <button class="b p" onclick="APP.go('more')">Daten importieren</button>
+      <button class="b w" onclick="APP.go('add')">Ersten Kauf erfassen</button></div>`;
+    const P = R.perLoc;
+    const tot = { btc: 0, cost: 0, free: 0, unknown: 0 };
+    C.LOCS.forEach(l => { const p = P[l]; if (!p) return; tot.btc += p.btc; tot.cost += p.cost; tot.free += p.btcFree; tot.unknown += p.unknownBtc; });
+    const val = price ? tot.btc * price : null;
+    const pl = val !== null ? val - tot.cost : null;
+    let h = `<div class="card"><div class="mut sm">Gesamtwert</div><div class="big">${fEur(val)}</div>
+      <div class="mut">${fBtc(tot.btc)} BTC</div>
+      <div class="grid2" style="margin-top:10px">
+        <div class="stat"><div class="l">Einstand</div><div class="v">${fEur(tot.cost, 0)}</div></div>
+        <div class="stat"><div class="l">Gewinn / Verlust</div><div class="v ${sign(pl)}">${fEur(pl, 0)} <span class="sm">${pl !== null ? fPct(pl / tot.cost * 100) : ''}</span></div></div>
+        <div class="stat"><div class="l">Ø Kaufpreis</div><div class="v">${fEur(tot.btc ? tot.cost / (tot.btc - tot.unknown) : null, 0)}</div></div>
+        <div class="stat"><div class="l">Steuerfrei verkaufbar</div><div class="v pos">${fBtcS(tot.free)} BTC</div></div>
+      </div>
+      <div class="bar"><i style="width:${tot.btc ? (tot.free / tot.btc * 100) : 0}%"></i></div>
+      <div class="mut sm" style="margin-top:4px">${tot.btc ? Math.round(tot.free / tot.btc * 100) : 0} % älter als 1 Jahr${price ? ' · ' + fEur(tot.free * price, 0) : ''}</div></div>`;
+
+    h += `<div class="card"><h2>Nach Ort</h2>`;
+    C.LOCS.forEach(l => {
+      const p = P[l]; if (!p || (p.btc < 1e-8 && l !== 'Coinomi')) return;
+      const v = price ? p.btc * price : null, g = v !== null ? v - p.cost : null;
+      h += `<div class="row"><div><b>${l}</b><div class="mut sm">${fBtc(p.btc)} BTC · frei ${fBtcS(p.btcFree)}</div></div>
+        <div style="text-align:right"><div>${fEur(v, 0)}</div><div class="sm ${sign(g)}">${fEur(g, 0)}</div></div></div>`;
+      if (l === 'Coinomi' && S.settings.coinomiBalance !== null && S.settings.coinomiBalance !== '') {
+        const d = S.settings.coinomiBalance - p.btc;
+        h += `<div class="sm ${Math.abs(d) < 1e-6 ? 'pos' : 'neg'}" style="padding:2px 0 6px">Wallet-Stand laut dir: ${fBtc(S.settings.coinomiBalance)} BTC · Differenz ${d >= 0 ? '+' : ''}${fBtc(d)}</div>`;
+      }
+    });
+    h += `<div class="mut sm" style="margin-top:6px">Coinomi wird aus Ein-/Auszahlungen der Börsen berechnet. Den echten Stand kannst du unter „Mehr“ eintragen.</div></div>`;
+
+    // nächste Freigaben
+    const groups = [];
+    R.lots.filter(l => !l.taxFree).forEach(l => {
+      const k = l.freeFrom.slice(0, 10), g = groups.find(x => x.k === k);
+      if (g) { g.btc += l.btc; if (!g.locs.includes(l.loc)) g.locs.push(l.loc); } else groups.push({ k, d: l.freeFrom, acq: l.acq, btc: l.btc, locs: [l.loc] });
+    });
+    const soon = groups.filter(g => g.btc >= DUST).slice(0, 4);
+    if (soon.length) {
+      h += `<div class="card"><h2>Als Nächstes steuerfrei</h2>`;
+      soon.forEach(g => { h += `<div class="row"><div>${fDate(g.d)}<div class="mut sm">${g.locs.join(', ')} · gekauft ${fDate(g.acq)}</div></div><div>${fBtc(g.btc)}</div></div>`; });
+      h += `<button class="b w" onclick="APP.go('lots')">Alle Lose ansehen</button></div>`;
+    }
+    if (R.warnings.length) {
+      h += `<div class="card"><h2>Hinweise</h2>${R.warnings.slice(0, 6).map(w => `<div class="row sm"><span class="pill warn">!</span><div style="flex:1">${esc(w.msg)}</div></div>`).join('')}</div>`;
+    }
+    const lb = S.lastBackup ? (Date.now() - S.lastBackup) / 864e5 : Infinity;
+    if (lb > 30) h += `<div class="card"><b>Backup fällig</b><div class="mut sm">${S.lastBackup ? 'Letztes Backup vor ' + Math.floor(lb) + ' Tagen.' : 'Noch kein Backup gemacht.'} Deine Daten liegen nur auf diesem Handy.</div><button class="b p" onclick="APP.backup()">Backup in Google Drive speichern</button></div>`;
+    return h;
+  }
+
+  // ---------- Erfassen ----------
+  function locOptions(sel, exclude) { return C.LOCS.filter(l => l !== exclude).map(l => `<option ${l === sel ? 'selected' : ''}>${l}</option>`).join(''); }
+  function vAdd() {
+    const st = S.settings;
+    const seg = ['buy', 'sell', 'transfer'].map(m => `<button data-m="${m}" class="${addMode === m ? 'on' : ''}">${{ buy: 'Kauf', sell: 'Verkauf', transfer: 'Transfer' }[m]}</button>`).join('');
+    const now = localDT(new Date());
+    const p = price ? Math.round(price) : '';
+    let h = `<div class="card"><div class="seg" id="seg">${seg}</div>`;
+    if (addMode === 'buy' || addMode === 'sell') {
+      h += `<label>${addMode === 'buy' ? 'Betrag in € (inkl. Gebühr)' : 'Erlös in €'}</label>
+        <input id="fAmt" inputmode="decimal" value="${addMode === 'buy' ? st.defaultAmount : ''}" placeholder="z. B. 500">
+        <label>Preis pro BTC in € <a href="#" id="fRefresh" class="sm">↻ aktuell</a></label>
+        <div class="stepper"><button class="b" id="fMinus">−${st.priceStep}</button><input id="fPrice" inputmode="decimal" value="${p}"><button class="b" id="fPlus">+${st.priceStep}</button></div>
+        <label>Ort</label><select id="fLoc">${locOptions(addMode === 'buy' ? st.defaultLoc : st.sellLoc)}</select>
+        <label>Zeitpunkt</label><input id="fDate" type="datetime-local" value="${now}">
+        <div class="calc" id="fCalc"></div>
+        <button class="b p" id="fSave">${addMode === 'buy' ? 'Kauf speichern' : 'Verkauf speichern'}</button>`;
+    } else {
+      h += `<label>Von</label><select id="fFrom">${locOptions('Kraken')}</select>
+        <label>Nach</label><select id="fTo">${locOptions('Coinomi')}</select>
+        <label>Menge BTC</label><input id="fBtc" inputmode="decimal" placeholder="0,01">
+        <label>Netzwerkgebühr BTC (optional)</label><input id="fFee" inputmode="decimal" placeholder="0">
+        <label>Zeitpunkt</label><input id="fDate" type="datetime-local" value="${now}">
+        <div class="calc mut sm">Transfers sind keine Verkäufe. Die BTC behalten ihr ursprüngliches Kaufdatum (FIFO am Quell-Ort).</div>
+        <button class="b p" id="fSave">Transfer speichern</button>`;
+    }
+    h += `</div><div class="mut sm" style="padding:0 4px">Manuelle Einträge werden automatisch ausgeblendet, sobald ein CSV-Import desselben Ortes diesen Tag abdeckt. So entstehen keine Doppelungen.</div>`;
+    return h;
+  }
+  function bindAdd() {
+    document.getElementById('seg').onclick = e => { const b = e.target.closest('button'); if (b) { addMode = b.dataset.m; render(); } };
+    const $ = id => document.getElementById(id);
+    if (addMode === 'transfer') {
+      $('fSave').onclick = () => {
+        const btc = parseNum($('fBtc').value), fee = parseNum($('fFee').value) || 0;
+        if (!(btc > 0)) return toast('Bitte BTC-Menge eingeben');
+        if ($('fFrom').value === $('fTo').value) return toast('Von und Nach sind gleich');
+        addTx({ type: 'transfer', loc: $('fFrom').value, to: $('fTo').value, btc, feeBtc: fee, date: new Date($('fDate').value).toISOString() });
+        toast('Transfer gespeichert'); go('history');
+      };
+      return;
+    }
+    const step = S.settings.priceStep;
+    const upd = () => {
+      const amt = parseNum($('fAmt').value), pr = parseNum($('fPrice').value), loc = $('fLoc').value;
+      const rate = (S.settings.feeRates[loc] || 0) / 100;
+      let h = '';
+      if (amt > 0 && pr > 0) {
+        if (addMode === 'buy') {
+          const q = C.quickBuy(amt, pr, rate);
+          h = `<div class="row"><span class="mut">Gebühr (${(rate * 100).toLocaleString('de-DE')} %)</span><span>${fEur(q.fee)}</span></div>
+               <div class="row"><span class="mut">Netto investiert</span><span>${fEur(q.net)}</span></div>
+               <div class="row"><b>BTC</b><b class="acc">${fBtc(q.btc)}</b></div>`;
+        } else {
+          const btc = Math.round(amt / pr * 1e8) / 1e8;
+          const sim = C.compute(S.txs.concat([{ id: 'sim', src: 'manual', keep: true, type: 'sell', loc, btc, eur: amt, date: new Date($('fDate').value || Date.now()).toISOString() }]));
+          const s = sim.sales.find(x => x.id === 'sim');
+          h = `<div class="row"><b>BTC</b><b class="acc">${fBtc(btc)}</b></div>`;
+          if (s) h += `<div class="row"><span class="mut">davon steuerfrei (FIFO)</span><span class="pos">${fBtc(btc - s.btcTaxable)}</span></div>
+               <div class="row"><span class="mut">steuerpflichtiger Gewinn</span><span class="${s.btcTaxable > 0 ? 'neg' : ''}">${fEur(s.gainTaxable)}</span></div>`;
+          if (sim.warnings.some(w => w.id === 'sim')) h += `<div class="sm neg">Mehr als der Bestand bei ${loc}!</div>`;
+        }
+      }
+      $('fCalc').innerHTML = h || '<span class="mut sm">Betrag und Preis eingeben</span>';
+    };
+    ['fAmt', 'fPrice', 'fLoc', 'fDate'].forEach(id => $(id).addEventListener('input', upd));
+    const bump = d => { const v = parseNum($('fPrice').value) || Math.round(price || 0); $('fPrice').value = Math.max(0, Math.round(v + d)); upd(); };
+    $('fMinus').onclick = () => bump(-step);
+    $('fPlus').onclick = () => bump(step);
+    $('fRefresh').onclick = async e => { e.preventDefault(); const p = await fetchPrice(); if (p) { $('fPrice').value = Math.round(p); upd(); } else toast('Kurs nicht erreichbar'); };
+    if (!price) fetchPrice().then(p => { if (p && !$('fPrice').value) { $('fPrice').value = Math.round(p); upd(); } });
+    $('fSave').onclick = () => {
+      const amt = parseNum($('fAmt').value), pr = parseNum($('fPrice').value), loc = $('fLoc').value;
+      if (!(amt > 0 && pr > 0)) return toast('Betrag und Preis prüfen');
+      const date = new Date($('fDate').value).toISOString();
+      if (addMode === 'buy') {
+        const q = C.quickBuy(amt, pr, (S.settings.feeRates[loc] || 0) / 100);
+        addTx({ type: 'buy', loc, btc: q.btc, eur: amt, feeEur: q.fee, price: pr, date });
+        toast('Kauf gespeichert: ' + fBtc(q.btc) + ' BTC');
+      } else {
+        addTx({ type: 'sell', loc, btc: Math.round(amt / pr * 1e8) / 1e8, eur: amt, price: pr, date });
+        toast('Verkauf gespeichert');
+      }
+      go('overview');
+    };
+    upd();
+  }
+  function addTx(t) {
+    t.id = 'manual:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    t.src = 'manual';
+    S.txs.push(t); save();
+  }
+
+  // ---------- Steuer / Lose ----------
+  let lotFilter = 'alle', showDust = false;
+  const DUST = 0.00001;
+  function vLots() {
+    const now = new Date();
+    const lots = R.lots.filter(l => lotFilter === 'alle' || l.loc === lotFilter);
+    const free = lots.filter(l => l.taxFree).reduce((s, l) => s + l.btc, 0);
+    const in30 = lots.filter(l => !l.taxFree && new Date(l.freeFrom) - now < 30 * 864e5).reduce((s, l) => s + l.btc, 0);
+    const in90 = lots.filter(l => !l.taxFree && new Date(l.freeFrom) - now < 90 * 864e5).reduce((s, l) => s + l.btc, 0);
+    const locs = ['alle'].concat(C.LOCS.filter(l => R.perLoc[l] && R.perLoc[l].btc > 1e-8));
+    let h = `<div class="card"><div class="seg" id="lotSeg">${locs.map(l => `<button class="${l === lotFilter ? 'on' : ''}" onclick="APP.lotFilter('${l}')">${l === 'alle' ? 'Alle' : l}</button>`).join('')}</div>
+      <div class="mut sm">Heute steuerfrei verkaufbar</div><div class="big pos">${fBtc(free)} BTC</div>
+      <div class="mut">${price ? fEur(free * price, 0) : ''}</div>
+      <div class="grid2" style="margin-top:10px"><div class="stat"><div class="l">+ in 30 Tagen</div><div class="v">${fBtcS(in30)}</div></div>
+      <div class="stat"><div class="l">+ in 90 Tagen</div><div class="v">${fBtcS(in90)}</div></div></div>
+      <div class="mut sm" style="margin-top:8px">FIFO je Ort: verkauft wird zuerst das älteste Los am jeweiligen Ort. Bei Transfers behalten die BTC ihr Kaufdatum.</div></div>`;
+
+    // realisierte Gewinne je Jahr
+    const years = {};
+    R.sales.forEach(s => { const y = new Date(s.date).getFullYear(); (years[y] = years[y] || { tax: 0, free: 0, n: 0, btc: 0, eur: 0 }); years[y].tax += s.gainTaxable; years[y].free += s.gainFree; years[y].n++; years[y].btc += s.btc; years[y].eur += s.proceeds || 0; });
+    const ys = Object.keys(years).sort().reverse();
+    if (ys.length) {
+      h += `<div class="card"><h2>Verkäufe je Jahr</h2>`;
+      ys.forEach(y => {
+        const lim = y >= 2024 ? 1000 : 600, Y = years[y];
+        h += `<div class="row"><div><b>${y}</b><div class="mut sm">${Y.n} Verkäufe · ${fBtcS(Y.btc)} BTC · ${fEur(Y.eur, 0)}</div></div>
+          <div style="text-align:right"><div class="${Y.tax > 0 ? 'neg' : ''}">stpfl. ${fEur(Y.tax, 0)}</div><div class="sm mut">steuerfrei ${fEur(Y.free, 0)}</div>
+          ${Y.tax > 0 ? `<div class="sm ${Y.tax >= lim ? 'neg' : 'pos'}">${Y.tax >= lim ? 'über' : 'unter'} Freigrenze ${lim} €</div>` : ''}</div></div>`;
+      });
+      h += `<div class="mut sm" style="margin-top:6px">Freigrenze für private Veräußerungsgeschäfte (§23 EStG): 600 € bis 2023, 1.000 € ab 2024, gilt für alle privaten Veräußerungsgewinne zusammen. Keine Steuerberatung.</div></div>`;
+    }
+
+    const dust = lots.filter(l => l.btc < DUST);
+    const shown = showDust ? lots : lots.filter(l => l.btc >= DUST);
+    h += `<div class="card"><h2>Offene Lose (${shown.length})</h2>`;
+    if (dust.length) h += `<div class="mut sm" style="margin-bottom:6px">${dust.length} Kleinstbeträge (Rewards, zusammen ${fBtc(dust.reduce((s, l) => s + l.btc, 0))} BTC) ${showDust ? 'eingeblendet' : 'ausgeblendet'} · <a href="#" onclick="APP.toggleDust();return false">${showDust ? 'ausblenden' : 'zeigen'}</a></div>`;
+    shown.slice().reverse().forEach(l => {
+      const v = price && l.cpb !== null ? (price - l.cpb) * l.btc : null;
+      const days = Math.ceil((new Date(l.freeFrom) - now) / 864e5);
+      h += `<div class="row tx"><div><div>${fBtc(l.btc)} <span class="mut sm">${l.loc}</span></div>
+        <div class="mut sm">Kauf ${fDate(l.acq)} · ${l.cpb !== null ? fEur(l.cpb, 0) + '/BTC' : 'Einstand unbekannt'}${l.origLoc && l.origLoc !== l.loc ? ' · von ' + l.origLoc : ''}${l.estimated ? ' · geschätzt' : ''}</div></div>
+        <div class="r">${l.taxFree ? '<span class="pill free">steuerfrei</span>' : `<span class="pill wait">frei ab ${fDate(l.freeFrom)}</span><div class="mut sm">${days} Tage</div>`}
+        <div class="sm ${sign(v)}">${fEur(v, 0)}</div></div></div>`;
+    });
+    return h + '</div>';
+  }
+
+  // ---------- Verlauf ----------
+  let histLimit = 60;
+  const TYPE = { buy: 'Kauf', sell: 'Verkauf', in: 'Einzahlung', out: 'Auszahlung', income: 'Reward', transfer: 'Transfer' };
+  function vHistory() {
+    const txs = S.txs.slice().sort((a, b) => a.date < b.date ? 1 : -1);
+    const saleById = {}; R.sales.forEach(s => { saleById[s.id] = s; });
+    let h = `<div class="card"><h2>Verlauf (${txs.length})</h2>`;
+    txs.slice(0, histLimit).forEach(t => {
+      const sup = R.superseded.has(t.id);
+      let detail = '';
+      if (t.type === 'out') detail = '→ ' + (R.destOf[t.id] || t.to || 'Coinomi');
+      if (t.type === 'in') detail = '← ' + (R.srcOf[t.id] || t.from || 'Coinomi');
+      if (t.type === 'transfer') detail = '→ ' + t.to;
+      const s = saleById[t.id];
+      if (s && s.btcTaxable > 1e-9) detail += ' stpfl. ' + fEur(s.gainTaxable, 0);
+      if (t.note) detail += ' ' + t.note;
+      const sgn = { buy: '+', income: '+', in: '+', sell: '−', out: '−', transfer: '' }[t.type];
+      h += `<div class="row tx" style="${sup ? 'opacity:.45' : ''}"><div><div><b>${TYPE[t.type] || t.type}</b> <span class="mut sm">${t.loc}</span>${t.src === 'manual' ? ' <span class="pill">manuell</span>' : ''}${sup ? ' <span class="pill">durch Import ersetzt</span>' : ''}</div>
+        <div class="mut sm">${fDate(t.date)} ${esc(detail)}</div></div>
+        <div class="r"><div>${sgn}${fBtc(t.btc)}</div><div class="mut sm">${t.eur !== undefined && t.eur !== null ? fEur(t.eur) : ''}</div>
+        ${t.src === 'manual' ? `<a href="#" data-del="${t.id}" class="sm">löschen</a>` : ''}</div></div>`;
+    });
+    if (txs.length > histLimit) h += `<button class="b w" id="more">Mehr anzeigen</button>`;
+    return h + '</div>';
+  }
+  function bindHistory() {
+    const m = document.getElementById('more'); if (m) m.onclick = () => { histLimit += 100; render(); };
+    document.querySelectorAll('[data-del]').forEach(a => a.onclick = e => {
+      e.preventDefault();
+      if (!confirm('Eintrag löschen?')) return;
+      S.txs = S.txs.filter(t => t.id !== a.dataset.del); save(); render();
+    });
+  }
+
+  // ---------- Mehr ----------
+  function vMore() {
+    const st = S.settings;
+    const counts = {}; S.txs.forEach(t => { counts[t.src] = (counts[t.src] || 0) + 1; });
+    return `<div class="card"><h2>Import</h2>
+      <div class="mut sm">Kraken: Ledger-Export (CSV). Bitpanda: Transaktions-CSV. BSDEX: Transaktionshistorie je Jahr. Mehrere Dateien gleichzeitig möglich, doppelte Einträge werden erkannt.</div>
+      <button class="b p" id="bImport">CSV-Dateien importieren</button>
+      <div class="mut sm" style="margin-top:8px">Gespeichert: ${['kraken', 'bitpanda', 'bsdex', 'manual'].map(k => k + ' ' + (counts[k] || 0)).join(' · ')}</div></div>
+
+      <div class="card"><h2>Backup</h2>
+      <div class="mut sm">Speichert alle Daten als JSON-Datei. Im Teilen-Menü „In Drive speichern“ wählen.${S.lastBackup ? ' Letztes Backup: ' + fDate(new Date(S.lastBackup).toISOString()) : ''}</div>
+      <button class="b p" onclick="APP.backup()">Backup in Google Drive speichern</button>
+      <button class="b w" id="bRestore">Backup laden (z. B. aus Drive)</button></div>
+
+      <div class="card"><h2>Coinomi-Wallet</h2>
+      <label>Tatsächlicher Stand in BTC (zum Abgleich)</label>
+      <input id="sCoin" inputmode="decimal" value="${st.coinomiBalance !== null && st.coinomiBalance !== undefined ? String(st.coinomiBalance).replace('.', ',') : ''}" placeholder="z. B. 0,32943702">
+      <div class="mut sm" style="margin-top:6px">Berechnet: ${fBtc(R.perLoc.Coinomi ? R.perLoc.Coinomi.btc : 0)} BTC. Auszahlungen ohne Gegenstück bei einer anderen Börse landen rechnerisch hier, Einzahlungen ohne Gegenstück kommen von hier.</div></div>
+
+      <div class="card"><h2>Einstellungen</h2>
+      <label>Standardbetrag Kauf (€)</label><input id="sAmt" inputmode="decimal" value="${st.defaultAmount}">
+      <label>Schrittweite Preis (€)</label><input id="sStep" inputmode="decimal" value="${st.priceStep}">
+      <label>Standard-Ort Kauf</label><select id="sLoc">${locOptions(st.defaultLoc)}</select>
+      <label>Standard-Ort Verkauf</label><select id="sSellLoc">${locOptions(st.sellLoc)}</select>
+      ${C.LOCS.filter(l => l !== 'Coinomi').map(l => `<label>Gebühr ${l} (%)</label><input data-fee="${l}" inputmode="decimal" value="${String(st.feeRates[l]).replace('.', ',')}">`).join('')}
+      <button class="b p" id="bSaveSet">Speichern</button></div>
+
+      <div class="card"><h2>Daten</h2>
+      <div class="mut sm">Alles liegt nur in diesem Browser auf deinem Handy. Kein Server, kein Konto.</div>
+      <button class="b w danger" id="bWipe">Alle Daten löschen</button></div>`;
+  }
+  function bindMore() {
+    const $ = id => document.getElementById(id);
+    $('bImport').onclick = () => $('fileCsv').click();
+    $('bRestore').onclick = () => $('fileBackup').click();
+    $('bSaveSet').onclick = () => {
+      const st = S.settings;
+      st.defaultAmount = parseNum($('sAmt').value) || 100;
+      st.priceStep = parseNum($('sStep').value) || 50;
+      st.defaultLoc = $('sLoc').value; st.sellLoc = $('sSellLoc').value;
+      document.querySelectorAll('[data-fee]').forEach(i => { st.feeRates[i.dataset.fee] = parseNum(i.value) || 0; });
+      const c = $('sCoin').value.trim();
+      st.coinomiBalance = c === '' ? null : parseNum(c);
+      save(); toast('Gespeichert'); render();
+    };
+    $('bWipe').onclick = () => {
+      if (!confirm('Wirklich ALLE Daten auf diesem Gerät löschen? Mach vorher ein Backup.')) return;
+      localStorage.removeItem(KEY); S = load(); render();
+    };
+  }
+
+  document.getElementById('fileCsv').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    let added = 0, dup = 0, errs = [];
+    const existing = new Set(S.txs.map(t => t.id));
+    const fresh = [];
+    for (const f of files) {
+      try {
+        const r = C.parseAny(await f.text());
+        r.txs.forEach(t => { if (existing.has(t.id)) dup++; else { existing.add(t.id); fresh.push(t); added++; } });
+      } catch (err) { errs.push(f.name + ': ' + err.message); }
+    }
+    if (fresh.length) {
+      toast('Rechne Kurse um…', 1500);
+      await resolveFx(fresh);
+      S.txs = S.txs.concat(fresh); save();
+    }
+    render();
+    toast(`${added} neu, ${dup} schon vorhanden${errs.length ? '. Fehler: ' + errs.join('; ') : ''}`, 5000);
+  };
+
+  // Backup
+  async function backup() {
+    const data = JSON.stringify({ app: 'btc-portfolio', version: 1, exported: new Date().toISOString(), txs: S.txs, settings: S.settings }, null, 1);
+    const name = 'btc-portfolio-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    const file = new File([data], name, { type: 'application/json' });
+    let ok = false;
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); ok = true; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    if (!ok) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Datei heruntergeladen. Bitte nach Google Drive hochladen.', 4500);
+    }
+    S.lastBackup = Date.now(); save(); render();
+  }
+  document.getElementById('fileBackup').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      if (d.app !== 'btc-portfolio' || !Array.isArray(d.txs)) throw new Error('keine Backup-Datei dieser App');
+      if (!confirm(`Backup vom ${fDate(d.exported)} mit ${d.txs.length} Einträgen laden? Die aktuellen Daten auf dem Gerät werden ersetzt.`)) return;
+      S.txs = d.txs; S.settings = Object.assign({}, DEFAULTS, d.settings || {}); save(); render(); toast('Backup geladen');
+    } catch (err) { toast('Fehler: ' + err.message, 4000); }
+  };
+
+  window.APP = { go, backup, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
+
+  render();
+  fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
+  setInterval(() => { if (document.visibilityState === 'visible') fetchPrice().then(() => { if (view === 'overview') render(); }); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fetchPrice().then(() => { if (view !== 'add') render(); }); });
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
