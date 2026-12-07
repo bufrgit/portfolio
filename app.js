@@ -114,7 +114,7 @@
   }
 
   // ---------- Chart ----------
-  let chartRange = '1J';
+  let chartRange = '1J', chartMode = 'gesamt';
   const RANGES = { '24h': 1, '1M': 31, '1J': 366, '5J': 1827, 'Alle': 1e5 };
   const COL_VAL = 'var(--c-val)', COL_INV = 'var(--c-inv)';
   function chartSeries() {
@@ -132,13 +132,16 @@
       while (j + 1 < P.length && P[j + 1][0] <= t) j++;
       if (tl[i].t > t) continue;
       const p = P[j][1];
-      out.push({ t, v: tl[i].btc * p, c: tl[i].cost, btc: tl[i].btc, p });
+      out.push({ t, v: tl[i].btc * p, c: tl[i].cost, btc: tl[i].btc, p, inv: tl[i].inv, proc: tl[i].proc });
     }
-    if (price) { const last = tl[tl.length - 1]; out.push({ t: end, v: last.btc * price, c: last.cost, btc: last.btc, p: price }); }
+    if (price) { const last = tl[tl.length - 1]; out.push({ t: end, v: last.btc * price, c: last.cost, btc: last.btc, p: price, inv: last.inv, proc: last.proc }); }
+    if (chartMode === 'gesamt') out.forEach(d => { d.hv = d.v; d.v += d.proc || 0; d.c = d.inv || 0; });
     return out.length > 1 ? out : null;
   }
   const fK = v => Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' T€' : Math.round(v) + ' €';
   function vChart() {
+    const modes = [['gesamt', 'Gesamt inkl. Verkäufe'], ['bestand', 'Nur Bestand']].map(([k, l]) => `<button class="${k === chartMode ? 'on' : ''}" onclick="APP.mode('${k}')">${l}</button>`).join('');
+    const G = chartMode === 'gesamt', LV = G ? 'Gesamtwert' : 'Depotwert', LC = G ? 'Investiert' : 'Investiert (Einstand)';
     const ranges = Object.keys(RANGES).map(r => `<button class="${r === chartRange ? 'on' : ''}" onclick="APP.range('${r}')">${r}</button>`).join('');
     const s = chartSeries();
     let body;
@@ -158,8 +161,8 @@
       const first = s[0], last = s[s.length - 1];
       const chg = last.v - last.c;
       body = `<div class="grid2" style="margin:6px 0 4px">
-          <div class="stat"><div class="l"><i class="sw" style="background:${COL_VAL}"></i>Depotwert</div><div class="v">${fEur(last.v, 0)}</div></div>
-          <div class="stat"><div class="l"><i class="sw" style="background:${COL_INV}"></i>Investiert (Einstand)</div><div class="v">${fEur(last.c, 0)}</div></div></div>
+          <div class="stat"><div class="l"><i class="sw" style="background:${COL_VAL}"></i>${LV}</div><div class="v">${fEur(last.v, 0)}</div></div>
+          <div class="stat"><div class="l"><i class="sw" style="background:${COL_INV}"></i>${LC}</div><div class="v">${fEur(last.c, 0)}</div></div></div>
         <div class="mut sm">Wertänderung im Zeitraum <span class="${sign(last.v - first.v)}">${fEur(last.v - first.v, 0)}</span> · G/V gesamt <span class="${sign(chg)}">${fEur(chg, 0)}</span></div>
         <div style="position:relative">
         <svg id="chart" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:8px;touch-action:pan-y">
@@ -172,10 +175,10 @@
           <text x="${W - 2}" y="${H - 6}" style="fill:var(--mut)" font-size="11" text-anchor="end">${dl(t1)}</text>
         </svg>
         <div id="ctip" class="ctip hide"></div></div>
-        <div class="mut sm" style="margin-top:4px">Antippen oder wischen für Details. Kurse: Kraken (stündlich/täglich/wöchentlich), Endpunkt live.</div>`;
+        <div class="mut sm" style="margin-top:4px">${G ? 'Gesamtwert = Bestandswert + bisherige Verkaufserlöse. Investiert = Summe aller Käufe. ' : 'Nur gehaltene BTC gegen ihren FIFO-Einstand. '}Antippen oder wischen für Details. Kurse: Kraken (stündlich/täglich/wöchentlich), Endpunkt live.</div>`;
       chartData = { s, x, y, W };
     }
-    return `<div class="card"><div class="seg">${ranges}</div>${body}</div>`;
+    return `<div class="card"><div class="seg">${modes}</div><div class="seg">${ranges}</div>${body}</div>`;
   }
   let chartData = null, tipTimer = null;
   function bindChart() {
@@ -187,7 +190,7 @@
       const { s, x } = chartData;
       let best = s[0]; s.forEach(d => { if (Math.abs(x(d.t) - px) < Math.abs(x(best.t) - px)) best = d; });
       cx.setAttribute('x1', x(best.t)); cx.setAttribute('x2', x(best.t)); cx.setAttribute('visibility', 'visible');
-      tip.innerHTML = `<b>${fDate(new Date(best.t).toISOString())}${chartRange === '24h' ? ' ' + new Date(best.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}</b><br>1 BTC ${fEur(best.p, 0)}<br><i class="sw" style="background:${COL_VAL}"></i>Wert ${fEur(best.v, 0)}<br><i class="sw" style="background:${COL_INV}"></i>Investiert ${fEur(best.c, 0)}<br>G/V <span class="${sign(best.v - best.c)}">${fEur(best.v - best.c, 0)}</span><br><span class="mut">${fBtcS(best.btc)} BTC</span>`;
+      tip.innerHTML = `<b>${fDate(new Date(best.t).toISOString())}${chartRange === '24h' ? ' ' + new Date(best.t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}</b><br>1 BTC ${fEur(best.p, 0)}<br><i class="sw" style="background:${COL_VAL}"></i>${chartMode === 'gesamt' ? 'Gesamtwert' : 'Wert'} ${fEur(best.v, 0)}${chartMode === 'gesamt' && best.proc ? `<br><span class="mut">davon Verkäufe ${fEur(best.proc, 0)}</span>` : ''}<br><i class="sw" style="background:${COL_INV}"></i>Investiert ${fEur(best.c, 0)}<br>G/V <span class="${sign(best.v - best.c)}">${fEur(best.v - best.c, 0)}</span><br><span class="mut">${fBtcS(best.btc)} BTC</span>`;
       tip.classList.remove('hide');
       const left = x(best.t) / chartData.W * r.width;
       tip.style.left = (left > r.width / 2 ? left - tip.offsetWidth - 10 : left + 10) + 'px';
@@ -248,11 +251,12 @@
     C.LOCS.forEach(l => { const p = P[l]; if (!p) return; tot.btc += p.btc; tot.cost += p.cost; tot.free += p.btcFree; tot.unknown += p.unknownBtc; });
     const val = price ? tot.btc * price : null;
     const pl = val !== null ? val - tot.cost : null;
-    let h = `<div class="card"><div class="mut sm">Gesamtwert</div><div class="big">${fEur(val)}</div>
+    let h = vOverall();
+    h += `<div class="card"><h2>Aktueller Bestand</h2><div class="mut sm">Wert der BTC, die du noch hältst</div><div class="big">${fEur(val)}</div>
       <div class="mut">${fBtc(tot.btc)} BTC</div>
       <div class="grid2" style="margin-top:10px">
         <div class="stat"><div class="l">Einstand</div><div class="v">${fEur(tot.cost, 0)}</div></div>
-        <div class="stat"><div class="l">Gewinn / Verlust</div><div class="v ${sign(pl)}">${fEur(pl, 0)} <span class="sm">${pl !== null ? fPct(pl / tot.cost * 100) : ''}</span></div></div>
+        <div class="stat"><div class="l">G/V auf Bestand (FIFO)</div><div class="v ${sign(pl)}">${fEur(pl, 0)} <span class="sm">${pl !== null ? fPct(pl / tot.cost * 100) : ''}</span></div></div>
         <div class="stat"><div class="l">Ø Kaufpreis</div><div class="v">${fEur(tot.btc ? tot.cost / (tot.btc - tot.unknown) : null, 0)}</div></div>
         <div class="stat"><div class="l">Steuerfrei verkaufbar</div><div class="v pos">${fBtcS(tot.free)} BTC</div></div>
       </div>
@@ -290,6 +294,40 @@
     }
     const lb = S.lastBackup ? (Date.now() - S.lastBackup) / 864e5 : Infinity;
     if (lb > 30) h += `<div class="card"><b>Backup fällig</b><div class="mut sm">${S.lastBackup ? 'Letztes Backup vor ' + Math.floor(lb) + ' Tagen.' : 'Noch kein Backup gemacht.'} Deine Daten liegen nur auf diesem Handy.</div><button class="b p" onclick="APP.backup()">Backup in Google Drive speichern</button></div>`;
+    return h;
+  }
+
+  // ---------- Gesamtbild inkl. Verkäufe ----------
+  function vOverall() {
+    const O = C.overall(R.summary, price), sm = R.summary;
+    if (!sm.invested) return '';
+    if (O.pl === null) return `<div class="card"><h2>Gesamtbild inkl. Verkäufe</h2><div class="mut">Kurs wird geladen…</div></div>`;
+    const totW = Math.max(O.total, O.invested) || 1;
+    const line = (l, v, cls, sub) => `<div class="row"><div>${l}${sub ? `<div class="mut sm">${sub}</div>` : ''}</div><div class="${cls || ''}" style="text-align:right">${v}</div></div>`;
+    let h = `<div class="card"><h2>Gesamtbild inkl. Verkäufe</h2>
+      <div class="mut sm">Gewinn / Verlust insgesamt</div>
+      <div class="big ${sign(O.pl)}">${O.pl >= 0 ? '+' : ''}${fEur(O.pl, 0)} <span style="font-size:18px">${fPct(O.pct)}</span></div>
+      <div class="mut sm">Verkaufserlöse + heutiger Bestandswert gegenüber allem, was du je in BTC gesteckt hast</div>
+      <div style="margin-top:12px">
+        <div class="mut sm">Investiert</div>
+        <div class="bar" style="height:12px"><i style="width:${O.invested / totW * 100}%;background:var(--c-inv)"></i></div>
+        <div class="mut sm" style="margin-top:8px">Zurück + noch da</div>
+        <div class="bar" style="height:12px;display:flex"><i style="width:${O.proceeds / totW * 100}%;background:var(--pos)"></i><i style="width:${O.value / totW * 100}%;background:var(--c-val)"></i></div>
+        <div class="mut sm" style="margin-top:4px"><i class="sw" style="background:var(--pos)"></i>Verkaufserlöse <i class="sw" style="background:var(--c-val);margin-left:8px"></i>Bestandswert</div>
+      </div>
+      <div style="margin-top:8px">
+      ${line('Investiert', fEur(O.invested, 0), '', sm.buys + (sm.buys === 1 ? ' Kauf' : ' Käufe') + ' inkl. Gebühren')}
+      ${line('Verkaufserlöse', '+' + fEur(O.proceeds, 0), 'pos', sm.sells + (sm.sells === 1 ? ' Verkauf' : ' Verkäufe') + ', Geld bereits zurück')}
+      ${line('Bestandswert heute', '+' + fEur(O.value, 0), '', fBtcS(sm.btc) + ' BTC × ' + fEur(price, 0))}
+      ${line('<b>Gesamtwert</b>', '<b>' + fEur(O.total, 0) + '</b>')}
+      ${line('<b>Gewinn / Verlust</b>', `<b>${fEur(O.pl, 0)}</b>`, sign(O.pl))}
+      </div>
+      <div class="mut sm" style="margin:12px 0 2px">Woraus sich das zusammensetzt</div>
+      ${line('Realisiert (Verkäufe)', fEur(O.realized, 0), sign(O.realized), 'Erlös minus FIFO-Einstand der verkauften BTC')}
+      ${line('Unrealisiert (Bestand)', fEur(O.unrealized, 0), sign(O.unrealized), 'Bestandswert minus FIFO-Einstand')}
+      ${Math.abs(O.other) >= 1 ? line('Rewards / Abgänge', fEur(O.other, 0), sign(O.other), sm.incomeBtc > 0 ? 'Rewards ' + fEur(sm.incomeEur, 0) + ' (gratis erhalten), abzüglich Abgänge ohne Erlös' : 'Abgänge ohne Erlös (z. B. Netzwerkgebühren)') : ''}
+      <div class="mut sm" style="margin-top:8px">Netto noch im Markt: ${fEur(O.netInvested, 0)} (investiert minus Verkaufserlöse).${O.netInvested > 0 && sm.btc > 0 ? ' Ab ' + fEur(O.netInvested / sm.btc, 0) + ' pro BTC bist du insgesamt im Plus.' : ''}${sm.missingEur ? ' ' + sm.missingEur + ' Buchungen ohne EUR-Wert sind nicht enthalten.' : ''}</div>
+    </div>`;
     return h;
   }
 
@@ -577,7 +615,7 @@
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
   };
 
-  window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
+  window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, mode: m => { chartMode = m; render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
 
   render();
   fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
