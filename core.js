@@ -207,6 +207,8 @@
     const timeline = [];
     const sales = [];
     let lotSeq = 0;
+    // Geldfluss-Summen für das Gesamtbild (unabhängig von FIFO)
+    const flow = { invested: 0, proceeds: 0, buys: 0, sells: 0, incomeEur: 0, incomeBtc: 0, missingEur: 0 };
 
     function take(loc, amount) {
       const arr = lots[loc] || (lots[loc] = []);
@@ -236,6 +238,9 @@
         const e = eurOf(t);
         if (e === null) warnings.push({ id: t.id, msg: 'Kein EUR-Wert für Zugang am ' + t.date.slice(0, 10) + ' (' + t.loc + ')' });
         put(t.loc, [newLot(t, t.btc, e === null ? null : e / t.btc, { estimated: !!t.eurEstimated })]);
+        if (e === null) flow.missingEur++;
+        else if (t.type === 'buy') { flow.invested += e; flow.buys++; }
+        else { flow.incomeEur += e; flow.incomeBtc += t.btc; }
       } else if (t.type === 'sell') {
         const r = take(t.loc, t.btc);
         if (r.missing) {
@@ -243,6 +248,7 @@
           r.pieces.push({ seq: ++lotSeq, acq: t.date, btc: r.missing, cpb: null, unknown: true });
         }
         const proceeds = eurOf(t);
+        if (proceeds === null) flow.missingEur++; else { flow.proceeds += proceeds; flow.sells++; }
         const sd = new Date(t.date);
         const parts = r.pieces.map(p => {
           const share = p.btc / t.btc;
@@ -293,7 +299,7 @@
       if (opts.timeline) {
         let b = 0, c = 0;
         Object.keys(lots).forEach(l => lots[l].forEach(x => { b += x.btc; if (x.cpb !== null) c += x.cpb * x.btc; }));
-        timeline.push({ t: +new Date(t.date), btc: b, cost: c });
+        timeline.push({ t: +new Date(t.date), btc: b, cost: c, inv: flow.invested, proc: flow.proceeds });
       }
     });
 
@@ -319,7 +325,11 @@
       };
     });
 
-    return { lots: openLots, perLoc, sales, warnings, superseded, matchedIn, destOf, srcOf, txs, timeline };
+    const costOpen = openLots.reduce((s, l) => s + (l.cpb === null ? 0 : l.cpb * l.btc), 0);
+    const realized = sales.reduce((s, x) => s + x.parts.reduce((a, p) => a + (p.gain || 0), 0), 0);
+    const summary = Object.assign(flow, { btc: openLots.reduce((s, l) => s + l.btc, 0), costOpen, realized });
+
+    return { lots: openLots, perLoc, sales, summary, warnings, superseded, matchedIn, destOf, srcOf, txs, timeline };
   }
 
   // Schnellkauf: Betrag inkl. Gebühr → Gebühr und BTC
@@ -329,7 +339,24 @@
     return { fee, net, btc: Math.floor(net / price * 1e8) / 1e8 };
   }
 
-  const api = { LOCS, HUB, parseCSV, detect, parseKraken, parseBitpanda, parseBsdex, parseAny, compute, quickBuy, taxFreeFrom, supersededSet };
+  // Gesamtbild: alles, was je investiert wurde, gegen Verkaufserlöse + heutigen Bestandswert
+  function overall(summary, price) {
+    const s = summary;
+    const value = price ? s.btc * price : null;
+    const total = value === null ? null : value + s.proceeds;
+    const pl = total === null ? null : total - s.invested;
+    const unrealized = value === null ? null : value - s.costOpen;
+    return {
+      invested: s.invested, proceeds: s.proceeds, value, total, pl,
+      pct: pl === null || !s.invested ? null : pl / s.invested * 100,
+      netInvested: s.invested - s.proceeds,
+      realized: s.realized, unrealized,
+      // Rewards (Einstand = Wert bei Zufluss, aber kein eigenes Geld) und Abgänge ohne Erlös
+      other: pl === null ? null : pl - s.realized - unrealized
+    };
+  }
+
+  const api = { LOCS, HUB, parseCSV, detect, parseKraken, parseBitpanda, parseBsdex, parseAny, compute, overall, quickBuy, taxFreeFrom, supersededSet };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
