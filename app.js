@@ -114,7 +114,7 @@
   }
 
   // ---------- Chart ----------
-  let chartRange = '1J', chartMode = 'gesamt';
+  let chartRange = '1J', chartMode = S.settings.overviewMode === 'gesamt' ? 'gesamt' : 'bestand';
   const RANGES = { '24h': 1, '1M': 31, '1J': 366, '5J': 1827, 'Alle': 1e5 };
   const COL_VAL = 'var(--c-val)', COL_INV = 'var(--c-inv)';
   function chartSeries() {
@@ -140,7 +140,6 @@
   }
   const fK = v => Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' T€' : Math.round(v) + ' €';
   function vChart() {
-    const modes = [['gesamt', 'Gesamt inkl. Verkäufe'], ['bestand', 'Nur Bestand']].map(([k, l]) => `<button class="${k === chartMode ? 'on' : ''}" onclick="APP.mode('${k}')">${l}</button>`).join('');
     const G = chartMode === 'gesamt', LV = G ? 'Gesamtwert' : 'Depotwert', LC = G ? 'Investiert' : 'Investiert (Einstand)';
     const ranges = Object.keys(RANGES).map(r => `<button class="${r === chartRange ? 'on' : ''}" onclick="APP.range('${r}')">${r}</button>`).join('');
     const s = chartSeries();
@@ -175,10 +174,10 @@
           <text x="${W - 2}" y="${H - 6}" style="fill:var(--mut)" font-size="11" text-anchor="end">${dl(t1)}</text>
         </svg>
         <div id="ctip" class="ctip hide"></div></div>
-        <div class="mut sm" style="margin-top:4px">${G ? 'Gesamtwert = Bestandswert + bisherige Verkaufserlöse. Investiert = Summe aller Käufe. ' : 'Nur gehaltene BTC gegen ihren FIFO-Einstand. '}Antippen oder wischen für Details. Kurse: Kraken (stündlich/täglich/wöchentlich), Endpunkt live.</div>`;
+        <div class="mut sm" style="margin-top:4px">${G ? 'Gesamtwert = Bestandswert + bisherige Verkaufserlöse. Investiert = Summe aller Käufe. ' : ''}Antippen oder wischen für Details. Kurse: Kraken (stündlich/täglich/wöchentlich), Endpunkt live.</div>`;
       chartData = { s, x, y, W };
     }
-    return `<div class="card"><div class="seg">${modes}</div><div class="seg">${ranges}</div>${body}</div>`;
+    return `<div class="card"><div class="seg">${ranges}</div>${body}</div>`;
   }
   let chartData = null, tipTimer = null;
   function bindChart() {
@@ -251,12 +250,14 @@
     C.LOCS.forEach(l => { const p = P[l]; if (!p) return; tot.btc += p.btc; tot.cost += p.cost; tot.free += p.btcFree; tot.unknown += p.unknownBtc; });
     const val = price ? tot.btc * price : null;
     const pl = val !== null ? val - tot.cost : null;
-    let h = vOverall();
-    h += `<div class="card"><h2>Aktueller Bestand</h2><div class="mut sm">Wert der BTC, die du noch hältst</div><div class="big">${fEur(val)}</div>
+    const G = chartMode === 'gesamt';
+    let h = `<div class="seg" style="margin-top:4px">${[['bestand', 'Bestand'], ['gesamt', 'Gesamt inkl. Verkäufe']].map(([k, l]) => `<button class="${k === chartMode ? 'on' : ''}" onclick="APP.mode('${k}')">${l}</button>`).join('')}</div>`;
+    if (G) h += vOverall();
+    else h += `<div class="card"><div class="mut sm">Gesamtwert</div><div class="big">${fEur(val)}</div>
       <div class="mut">${fBtc(tot.btc)} BTC</div>
       <div class="grid2" style="margin-top:10px">
         <div class="stat"><div class="l">Einstand</div><div class="v">${fEur(tot.cost, 0)}</div></div>
-        <div class="stat"><div class="l">G/V auf Bestand (FIFO)</div><div class="v ${sign(pl)}">${fEur(pl, 0)} <span class="sm">${pl !== null ? fPct(pl / tot.cost * 100) : ''}</span></div></div>
+        <div class="stat"><div class="l">Gewinn / Verlust</div><div class="v ${sign(pl)}">${fEur(pl, 0)} <span class="sm">${pl !== null ? fPct(pl / tot.cost * 100) : ''}</span></div></div>
         <div class="stat"><div class="l">Ø Kaufpreis</div><div class="v">${fEur(tot.btc ? tot.cost / (tot.btc - tot.unknown) : null, 0)}</div></div>
         <div class="stat"><div class="l">Steuerfrei verkaufbar</div><div class="v pos">${fBtcS(tot.free)} BTC</div></div>
       </div>
@@ -615,7 +616,7 @@
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
   };
 
-  window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, mode: m => { chartMode = m; render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
+  window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, mode: m => { chartMode = m; S.settings.overviewMode = m; save(); render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
 
   render();
   fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
