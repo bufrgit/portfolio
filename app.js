@@ -110,7 +110,7 @@
     const arr = Object.keys(pts).map(Number).sort((a, b) => a - b).map(t => [t, pts[t]]);
     if (arr.length >= 30) { hist = { fetched: Date.now(), p: arr }; try { localStorage.setItem(HKEY, JSON.stringify(hist)); } catch (e) { /* voll */ } }
     histLoading = false;
-    if (view === 'overview') render();
+    if (view === 'overview' || (view === 'history' && detailId)) render();
   }
 
   // ---------- Chart ----------
@@ -225,7 +225,7 @@
     go(b.dataset.v);
   });
   function go(v) {
-    view = v;
+    view = v; detailId = null;
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     render(); window.scrollTo(0, 0);
   }
@@ -235,7 +235,7 @@
     el.innerHTML = ({ overview: vOverview, add: vAdd, lots: vLots, history: vHistory, more: vMore })[view]();
     if (view === 'add') bindAdd();
     if (view === 'more') bindMore();
-    if (view === 'history') bindHistory();
+    if (view === 'history') { bindHistory(); if (detailId) loadHistory(); }
     if (view === 'overview') { bindChart(); loadHistory(); }
   }
 
@@ -475,7 +475,9 @@
   // ---------- Verlauf ----------
   let histLimit = 60;
   const TYPE = { buy: 'Kauf', sell: 'Verkauf', in: 'Einzahlung', out: 'Auszahlung', income: 'Reward', transfer: 'Transfer', fee: 'Abgang' };
+  let detailId = null;
   function vHistory() {
+    if (detailId) return vTrade(detailId);
     const txs = S.txs.slice().sort((a, b) => a.date < b.date ? 1 : -1);
     const saleById = {}; R.sales.forEach(s => { saleById[s.id] = s; });
     let h = `<div class="card"><h2>Verlauf (${txs.length})</h2>`;
@@ -489,21 +491,134 @@
       if (s && s.btcTaxable > 1e-9) detail += ' stpfl. ' + fEur(s.gainTaxable, 0);
       if (t.note) detail += ' ' + t.note;
       const sgn = { buy: '+', income: '+', in: '+', sell: '−', out: '−', transfer: '', fee: '−' }[t.type];
-      h += `<div class="row tx" style="${sup ? 'opacity:.45' : ''}"><div><div><b>${TYPE[t.type] || t.type}</b> <span class="mut sm">${t.loc}</span>${t.src === 'manual' ? ' <span class="pill">manuell</span>' : ''}${sup ? ' <span class="pill">durch Import ersetzt</span>' : ''}</div>
+      h += `<div class="row tx click" data-open="${esc(t.id)}" style="${sup ? 'opacity:.45' : ''}"><div><div><b>${TYPE[t.type] || t.type}</b> <span class="mut sm">${t.loc}</span>${t.src === 'manual' ? ' <span class="pill">manuell</span>' : ''}${sup ? ' <span class="pill">durch Import ersetzt</span>' : ''}</div>
         <div class="mut sm">${fDate(t.date)} ${esc(detail)}</div></div>
         <div class="r"><div>${sgn}${fBtc(t.btc)}</div><div class="mut sm">${t.eur !== undefined && t.eur !== null ? fEur(t.eur) : ''}</div>
-        ${t.src === 'manual' ? `<a href="#" data-del="${t.id}" class="sm">löschen</a>` : ''}</div></div>`;
+        ${perf(t)}</div><span class="chev">›</span></div>`;
     });
     if (txs.length > histLimit) h += `<button class="b w" id="more">Mehr anzeigen</button>`;
     return h + '</div>';
   }
+  // kleine G/V-Zeile in der Liste (nur Käufe/Rewards mit Einstand und Verkäufe)
+  function perf(t) {
+    if (!price || R.superseded.has(t.id) || t.ignored) return '';
+    if (t.type === 'buy' && t.eur && t.btc) { const c = (price / (t.eur / t.btc) - 1) * 100; return `<div class="sm ${sign(c)}">${fPct(c)}</div>`; }
+    if (t.type === 'sell') { const s = R.sales.find(x => x.id === t.id); if (s && s.parts.every(p => p.gain !== null)) { const g = s.parts.reduce((a, p) => a + p.gain, 0); return `<div class="sm ${sign(g)}">${g >= 0 ? '+' : ''}${fEur(g, 0)}</div>`; } }
+    return '';
+  }
+  function openTrade(id) {
+    detailId = id; history.pushState({ trade: id }, ''); render(); window.scrollTo(0, 0);
+  }
+  function closeTrade() { if (history.state && history.state.trade) history.back(); else { detailId = null; render(); } }
+  window.addEventListener('popstate', () => { const id = (history.state && history.state.trade) || null; if (id !== detailId) { detailId = id; if (view === 'history') { render(); window.scrollTo(0, 0); } } });
   function bindHistory() {
     const m = document.getElementById('more'); if (m) m.onclick = () => { histLimit += 100; render(); };
-    document.querySelectorAll('[data-del]').forEach(a => a.onclick = e => {
-      e.preventDefault();
+    document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => openTrade(r.dataset.open));
+    const b = document.getElementById('tBack'); if (b) b.onclick = closeTrade;
+    const d = document.getElementById('tDel'); if (d) d.onclick = () => {
       if (!confirm('Eintrag löschen?')) return;
-      S.txs = S.txs.filter(t => t.id !== a.dataset.del); save(); render();
-    });
+      S.txs = S.txs.filter(t => t.id !== d.dataset.id); save(); closeTrade();
+    };
+  }
+
+  // ---------- Einzelner Trade ----------
+  const fDays = d => d < 1 ? 'unter 1 Tag' : d < 60 ? d + (d === 1 ? ' Tag' : ' Tage') : d < 730 ? Math.round(d / 30.44) + ' Monate (' + d + ' Tage)' : (d / 365.25).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Jahre (' + d + ' Tage)';
+  function tradeChart(fromMs, refPrice, refLabel, toMs) {
+    if (!hist || !hist.p) return '';
+    const end = toMs || Date.now();
+    const pts = hist.p.filter(p => p[0] >= fromMs - 864e5 && p[0] <= end);
+    if (price && !toMs) pts.push([Date.now(), price]);
+    // zu dichte Reihen ausdünnen
+    const step = Math.max(1, Math.floor(pts.length / 300));
+    const s = pts.filter((p, i) => i % step === 0 || i === pts.length - 1);
+    if (s.length < 2) return '';
+    const W = Math.max(280, Math.min(616, window.innerWidth) - 52), H = 150, pt = 8, pb = 20;
+    const vals = s.map(p => p[1]).concat(refPrice ? [refPrice] : []);
+    const hi = Math.max(...vals), lo = Math.min(...vals), pad = (hi - lo) * 0.08 || hi * 0.02;
+    const maxY = hi + pad, minY = lo - pad, t0 = s[0][0], t1 = s[s.length - 1][0];
+    const x = t => (t - t0) / (t1 - t0 || 1) * W, y = v => pt + (1 - (v - minY) / (maxY - minY || 1)) * (H - pt - pb);
+    const d = s.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join('');
+    const last = s[s.length - 1][1], up = !refPrice || last >= refPrice;
+    const dl = ms => new Date(ms).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:10px">
+      <line x1="0" x2="${W}" y1="${H - pb}" y2="${H - pb}" style="stroke:var(--axis)" stroke-width="1"/>
+      ${refPrice ? `<line x1="0" x2="${W}" y1="${y(refPrice)}" y2="${y(refPrice)}" style="stroke:var(--c-inv)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <text x="2" y="${y(refPrice) - 4}" style="fill:var(--c-inv)" font-size="11">${refLabel} ${fEur(refPrice, 0)}</text>` : ''}
+      <path d="${d}" fill="none" style="stroke:${up ? 'var(--pos)' : 'var(--neg)'}" stroke-width="2" stroke-linejoin="round"/>
+      <text x="2" y="${H - 5}" style="fill:var(--mut)" font-size="11">${dl(t0)}</text>
+      <text x="${W - 2}" y="${H - 5}" style="fill:var(--mut)" font-size="11" text-anchor="end">${toMs ? dl(t1) : 'heute'}</text>
+    </svg><div class="mut sm">BTC-Kurs seit ${refLabel === 'Verkauf' ? 'dem Verkauf' : 'dem Kauf'}</div>`;
+  }
+  function vTrade(id) {
+    const t = S.txs.find(x => x.id === id);
+    if (!t) { detailId = null; return vHistory(); }
+    const D = C.tradeDetail(R, id, price);
+    const line = (l, v, cls, sub) => `<div class="row"><div>${l}${sub ? `<div class="mut sm">${sub}</div>` : ''}</div><div class="${cls || ''}" style="text-align:right">${v}</div></div>`;
+    const when = new Date(t.date).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    let h = `<button class="b" id="tBack" style="margin-top:4px">‹ Verlauf</button>
+      <div class="card"><div class="mut sm">${TYPE[t.type] || t.type} · ${esc(t.loc)}${t.to ? ' → ' + esc(t.to) : ''} · ${when}</div>
+      <div class="big">${fBtc(t.btc)} BTC</div>
+      ${t.eur !== undefined && t.eur !== null ? `<div class="mut">${fEur(t.eur)}${t.eurEstimated ? ' (geschätzt)' : t.fx ? ' (umgerechnet aus ' + t.usd.toLocaleString('de-DE', { style: 'currency', currency: 'USD' }) + ')' : ''}</div>` : ''}
+      ${t.note ? `<div class="mut sm">${esc(t.note)}</div>` : ''}`;
+    if (!D) h += `<div class="pill" style="margin-top:8px">${R.superseded.has(id) ? 'durch Import ersetzt' : 'ignoriert'} – fließt nicht in die Berechnung ein</div>`;
+    h += `</div>`;
+
+    if (D && D.kind === 'buy') {
+      const isBuy = t.type === 'buy';
+      if (D.pl !== null) {
+        h += `<div class="card"><h2>Performance</h2>
+          <div class="mut sm">Gewinn / Verlust dieses ${isBuy ? 'Kaufs' : 'Rewards'}</div>
+          <div class="big ${sign(D.pl)}">${D.pl >= 0 ? '+' : ''}${fEur(D.pl)} <span style="font-size:18px">${fPct(D.pct)}</span></div>
+          <div class="mut sm">${D.open ? (D.soldBtc > 1e-10 ? 'Heutiger Wert des Rests plus Verkaufserlöse' : 'Heutiger Wert') : 'Verkaufserlöse'} gegenüber dem Einstand</div>
+          <div style="margin-top:8px">
+          ${line(isBuy ? 'Kaufpreis' : 'Kurs bei Zufluss', fEur(D.cpb, 0) + ' /BTC')}
+          ${line('Kurs heute', fEur(price, 0) + ' /BTC', '', D.priceChg !== null ? `<span class="${sign(D.priceChg)}">${fPct(D.priceChg)}</span> seit ${isBuy ? 'Kauf' : 'Zufluss'}` : '')}
+          ${line('Einstand', fEur(D.basis), '', D.goneBtc > 1e-8 ? 'ohne ' + fBtc(D.goneBtc) + ' BTC, die als Gebühr/Abgang weg sind' : '')}
+          ${D.heldBtc > 1e-10 ? line('Noch im Bestand', fEur(D.value), '', fBtc(D.heldBtc) + ' BTC' + (D.held.length ? ' · ' + [...new Set(D.held.map(l => l.loc))].join(', ') : '')) : ''}
+          ${D.soldBtc > 1e-10 ? line('Bereits verkauft', fEur(D.soldProceeds), '', fBtc(D.soldBtc) + ' BTC in ' + D.sold.length + (D.sold.length === 1 ? ' Verkauf' : ' Verkäufen')) : ''}
+          ${line('Haltedauer', fDays(D.days), '', D.open ? 'seit ' + fDate(t.date) : 'bis zum letzten Verkauf')}
+          ${line('Steuer', D.taxFree ? '<span class="pill free">steuerfrei</span>' : `<span class="pill wait">frei ab ${fDate(D.freeFrom)}</span>`, '', D.taxFree ? 'länger als 1 Jahr gehalten' : 'noch ' + Math.ceil((new Date(D.freeFrom) - Date.now()) / 864e5) + ' Tage')}
+          </div>${tradeChart(+new Date(t.date), D.cpb, isBuy ? 'Kauf' : 'Zufluss')}</div>`;
+        if (D.sold.length) {
+          h += `<div class="card"><h2>Verkauft aus diesem ${isBuy ? 'Kauf' : 'Reward'} (FIFO)</h2>`;
+          D.sold.forEach(p => {
+            h += `<div class="row tx click" data-open="${esc(p.saleId)}"><div><div>${fDate(p.date)} <span class="mut sm">${esc(p.loc)}</span></div><div class="mut sm">${fBtc(p.btc)} BTC · ${p.taxFree ? 'steuerfrei' : 'steuerpflichtig'}</div></div>
+              <div class="r"><div>${fEur(p.proceeds, 0)}</div><div class="sm ${sign(p.gain)}">${p.gain !== null ? (p.gain >= 0 ? '+' : '') + fEur(p.gain, 0) : '–'}</div></div><span class="chev">›</span></div>`;
+          });
+          h += `</div>`;
+        }
+      } else h += `<div class="card"><h2>Performance</h2><div class="mut">${D.cpb === null ? 'Für diesen Eintrag ist kein EUR-Wert bekannt, daher lässt sich keine Performance berechnen.' : 'Kurs wird geladen…'}</div></div>`;
+    } else if (D && D.kind === 'sell') {
+      h += `<div class="card"><h2>Performance</h2>`;
+      if (D.pl !== null) h += `<div class="mut sm">Gewinn / Verlust dieses Verkaufs</div>
+          <div class="big ${sign(D.pl)}">${D.pl >= 0 ? '+' : ''}${fEur(D.pl)} <span style="font-size:18px">${fPct(D.pct)}</span></div>
+          <div class="mut sm">Erlös gegenüber dem FIFO-Einstand der verkauften BTC</div>`;
+      else h += `<div class="mut">Für einen Teil der verkauften BTC ist kein Einstand bekannt.</div>`;
+      h += `<div style="margin-top:8px">
+          ${line('Ø Kaufpreis (FIFO)', fEur(D.avgBuyPrice, 0) + ' /BTC')}
+          ${line('Verkaufspreis', fEur(D.sellPrice, 0) + ' /BTC', '', D.avgBuyPrice && D.sellPrice ? `<span class="${sign(D.sellPrice - D.avgBuyPrice)}">${fPct((D.sellPrice / D.avgBuyPrice - 1) * 100)}</span> gegenüber Kauf` : '')}
+          ${line('Einstand', fEur(D.cost))}
+          ${line('Erlös', fEur(D.proceeds))}
+          ${line('Ø Haltedauer', fDays(Math.round(D.avgDays)))}
+          ${line('Steuerpflichtiger Teil', fEur(D.sale.gainTaxable), D.sale.btcTaxable > 1e-9 ? sign(-D.sale.gainTaxable) : '', fBtc(D.sale.btcTaxable) + ' BTC unter 1 Jahr gehalten')}
+          ${D.valueToday !== null ? line('Wert heute', fEur(D.valueToday, 0), '', `Hättest du behalten: <span class="${sign(D.valueToday - (D.proceeds || 0))}">${D.valueToday - (D.proceeds || 0) >= 0 ? '+' : ''}${fEur(D.valueToday - (D.proceeds || 0), 0)}</span> gegenüber dem Erlös`) : ''}
+        </div>${tradeChart(+new Date(t.date), D.sellPrice, 'Verkauf')}</div>
+        <div class="card"><h2>Verkaufte Lose (FIFO)</h2>`;
+      D.parts.forEach(p => {
+        const src = p.srcId && S.txs.some(x => x.id === p.srcId);
+        h += `<div class="row tx${src ? ' click" data-open="' + esc(p.srcId) : ''}"><div><div>Kauf ${fDate(p.acq)}</div><div class="mut sm">${fBtc(p.btc)} BTC · ${p.cpb !== null && p.cpb !== undefined ? fEur(p.cpb, 0) + '/BTC' : 'Einstand unbekannt'} · ${fDays(p.days)}</div></div>
+          <div class="r"><div class="${sign(p.gain)}">${p.gain !== null ? (p.gain >= 0 ? '+' : '') + fEur(p.gain, 0) : '–'}</div><div class="sm">${p.taxFree ? '<span class="pill free">steuerfrei</span>' : '<span class="pill wait">stpfl.</span>'}</div></div>${src ? '<span class="chev">›</span>' : ''}</div>`;
+      });
+      h += `</div>`;
+    } else if (D) {
+      let info = '';
+      if (t.type === 'out') info = 'Ziel: ' + (R.destOf[t.id] || t.to || 'Coinomi');
+      if (t.type === 'in') info = 'Herkunft: ' + (R.srcOf[t.id] || t.from || 'Coinomi');
+      if (t.feeBtc) info += (info ? ' · ' : '') + 'Netzwerkgebühr ' + fBtc(t.feeBtc) + ' BTC';
+      h += `<div class="card"><h2>Details</h2>${info ? `<div>${esc(info)}</div>` : ''}<div class="mut sm" style="margin-top:6px">${t.type === 'fee' ? 'Abgang ohne Erlös.' : 'Transfers ändern nur den Ort, nicht Einstand oder Kaufdatum.'} Eine Performance gibt es nur für Käufe, Rewards und Verkäufe.</div></div>`;
+    }
+    if (t.src === 'manual') h += `<button class="b w danger" id="tDel" data-id="${esc(t.id)}">Eintrag löschen</button>`;
+    return h;
   }
 
   // ---------- Mehr ----------

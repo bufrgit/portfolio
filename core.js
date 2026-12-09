@@ -255,7 +255,7 @@
           const cost = p.cpb === null ? null : p.cpb * p.btc;
           const pr = proceeds === null ? null : proceeds * share;
           const free = taxFreeFrom(p.acq) <= sd && !p.unknown;
-          return { acq: p.acq, btc: p.btc, cost, proceeds: pr, gain: (cost === null || pr === null) ? null : pr - cost, taxFree: free };
+          return { acq: p.acq, srcId: p.srcId, cpb: p.cpb, btc: p.btc, cost, proceeds: pr, gain: (cost === null || pr === null) ? null : pr - cost, taxFree: free };
         });
         const taxable = parts.filter(p => !p.taxFree);
         sales.push({
@@ -356,7 +356,56 @@
     };
   }
 
-  const api = { LOCS, HUB, parseCSV, detect, parseKraken, parseBitpanda, parseBsdex, parseAny, compute, overall, quickBuy, taxFreeFrom, supersededSet };
+  // Performance eines einzelnen Eintrags (Kauf/Reward: was aus diesen BTC wurde; Verkauf: FIFO-Ergebnis)
+  function tradeDetail(R, id, price, now) {
+    now = now ? new Date(now) : new Date();
+    const t = R.txs.find(x => x.id === id);
+    if (!t) return null;
+    const DAY = 864e5;
+    if (t.type === 'buy' || t.type === 'income') {
+      const cost = (t.eur !== undefined && t.eur !== null && isFinite(t.eur)) ? t.eur : null;
+      const cpb = cost === null || !t.btc ? null : cost / t.btc;
+      const held = R.lots.filter(l => l.srcId === id).map(l => ({ loc: l.loc, btc: l.btc, taxFree: l.taxFree, freeFrom: l.freeFrom }));
+      const sold = [];
+      R.sales.forEach(s => s.parts.forEach(p => { if (p.srcId === id) sold.push({ saleId: s.id, date: s.date, loc: s.loc, btc: p.btc, proceeds: p.proceeds, cost: p.cost, gain: p.gain, taxFree: p.taxFree }); }));
+      const heldBtc = held.reduce((a, l) => a + l.btc, 0);
+      const soldBtc = sold.reduce((a, p) => a + p.btc, 0);
+      const soldProceeds = sold.some(p => p.proceeds === null) ? null : sold.reduce((a, p) => a + p.proceeds, 0);
+      const goneBtc = Math.max(0, t.btc - heldBtc - soldBtc);
+      const value = price ? heldBtc * price : null;
+      const basis = cpb === null ? null : cpb * (heldBtc + soldBtc);
+      const pl = basis === null || value === null || soldProceeds === null ? null : value + soldProceeds - basis;
+      const lastSale = sold.length ? sold[sold.length - 1].date : null;
+      const end = heldBtc > 1e-10 || !lastSale ? now : new Date(lastSale);
+      return {
+        kind: 'buy', t, cost, cpb, price, held, sold, heldBtc, soldBtc, soldProceeds, goneBtc, value, basis, pl,
+        pct: pl === null || !basis ? null : pl / basis * 100,
+        priceChg: cpb && price ? (price / cpb - 1) * 100 : null,
+        days: Math.floor((end - new Date(t.date)) / DAY), open: heldBtc > 1e-10,
+        freeFrom: taxFreeFrom(t.date).toISOString(), taxFree: taxFreeFrom(t.date) <= now
+      };
+    }
+    if (t.type === 'sell') {
+      const s = R.sales.find(x => x.id === id);
+      if (!s) return { kind: 'other', t };
+      const known = s.parts.every(p => p.cost !== null);
+      const cost = known ? s.parts.reduce((a, p) => a + p.cost, 0) : null;
+      const pl = cost === null || s.proceeds === null ? null : s.proceeds - cost;
+      const sd = new Date(s.date);
+      const parts = s.parts.map(p => Object.assign({}, p, { days: Math.floor((sd - new Date(p.acq)) / DAY) }));
+      const avgDays = s.btc ? parts.reduce((a, p) => a + p.days * p.btc, 0) / s.btc : 0;
+      return {
+        kind: 'sell', t, sale: s, parts, cost, pl, proceeds: s.proceeds,
+        pct: pl === null || !cost ? null : pl / cost * 100,
+        sellPrice: s.proceeds === null ? null : s.proceeds / s.btc,
+        avgBuyPrice: cost === null ? null : cost / s.btc,
+        avgDays, valueToday: price ? s.btc * price : null
+      };
+    }
+    return { kind: 'other', t };
+  }
+
+  const api = { LOCS, HUB, parseCSV, detect, parseKraken, parseBitpanda, parseBsdex, parseAny, compute, overall, tradeDetail, quickBuy, taxFreeFrom, supersededSet };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
