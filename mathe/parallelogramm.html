@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Flächeninhalt Parallelogramm</title>
+<style>
+:root{--bg:#f4f2ee;--ink:#16181d;--mut:#5b5f66;--body:#3d6b9e;--cut:#c8371e;--grid:#d9d5cd;--btn:#fff;--line:#c9c4ba}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px 0}
+h1{font-size:clamp(20px,3vw,30px);margin:0;flex:1}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 20px;min-height:0}
+svg{width:100%;height:100%;max-height:70vh;touch-action:none}
+#cap{text-align:center;font-size:clamp(20px,3.2vw,34px);font-weight:600;min-height:2.8em;padding:0 20px;display:flex;align-items:center;justify-content:center}
+#cap b{color:var(--cut)}
+.f{font-family:"Cambria Math","Times New Roman",serif;font-style:italic;font-weight:600}
+nav{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:12px 20px 18px}
+button{font:inherit;font-size:18px;min-height:52px;padding:0 20px;border-radius:12px;border:2px solid var(--line);background:var(--btn);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:#fff;border-color:var(--ink);min-width:150px}
+button.on{border-color:var(--body);color:var(--body);font-weight:600}
+button:disabled{opacity:.35}
+button:focus-visible{outline:3px solid var(--cut);outline-offset:2px}
+#dots{display:flex;gap:8px;align-items:center}
+#dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}
+#dots i.a{background:var(--ink)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Flächeninhalt des Parallelogramms</h1><div id="dots"></div></header>
+<div id="stage"><svg id="svg" aria-label="Parallelogramm wird in ein Rechteck umgelegt"></svg></div>
+<div id="cap"></div>
+<nav>
+  <button id="back" aria-label="Zurück">◀ Zurück</button>
+  <button id="next" class="main">Weiter ▶</button>
+  <button id="new">Neues Beispiel</button>
+  <button id="grid">Kästchen</button>
+  <button id="fs">Vollbild</button>
+</nav>
+<script>
+{
+const svg=document.getElementById('svg'),cap=document.getElementById('cap'),dots=document.getElementById('dots');
+const NS='http://www.w3.org/2000/svg';
+let g=6,h=4,s=2,showGrid=false,showNum=false,step=0;
+const steps=[
+ {st:{h:0,c:0,t:0,f:0},txt:()=>'Ein Parallelogramm mit der Grundseite <span class="f">&nbsp;g</span>'+(showNum?' = '+g+' cm':'')},
+ {st:{h:1,c:0,t:0,f:0},txt:()=>'Wir zeichnen die Höhe <span class="f">&nbsp;h&nbsp;</span> ein. Sie steht senkrecht auf <span class="f">&nbsp;g</span>.'},
+ {st:{h:1,c:1,t:0,f:0},txt:()=>'Entlang der Höhe schneiden wir das &nbsp;<b>Dreieck</b>&nbsp; ab.'},
+ {st:{h:1,c:1,t:1,f:0},txt:()=>'Das Dreieck legen wir an der anderen Seite wieder an.'},
+ {st:{h:1,c:1,t:1,f:1},txt:()=>showNum?'Rechteck! &nbsp;<span class="f">A = g · h</span> = '+g+' cm · '+h+' cm = '+(g*h)+' cm²':'Es entsteht ein Rechteck mit gleichem Flächeninhalt: &nbsp;<span class="f">A = g · h</span>'}
+];
+let cur={...steps[0].st},from=null,to=null,t0=0,dur=0;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ease=x=>x<.5?2*x*x:1-((-2*x+2)**2)/2;
+const el=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e};
+const pts=a=>a.map(p=>p[0]+','+(-p[1])).join(' ');
+
+function draw(){
+  const W=g+s, m=1.4;
+  svg.setAttribute('viewBox',`${-m} ${-(h+1)} ${W+2*m} ${h+2.6}`);
+  svg.innerHTML='';
+  if(showGrid){
+    const gg=el('g',{stroke:'var(--grid)','stroke-width':.035});
+    for(let x=-1;x<=W+1;x++)el('line',{x1:x,y1:-(h+1),x2:x,y2:1.6},gg);
+    for(let y=-1;y<=h+1;y++)el('line',{x1:-m,y1:-y,x2:W+m,y2:-y},gg);
+  }
+  const sw=.07;
+  // Restfläche (Trapez)
+  el('polygon',{points:pts([[s,0],[g,0],[g+s,h],[s,h]]),fill:'var(--body)','fill-opacity':.85,stroke:'var(--ink)','stroke-width':sw,'stroke-linejoin':'round'});
+  // Dreieck
+  const tt=cur.t, lift=Math.sin(Math.PI*tt)*.7;
+  const tg=el('g',{transform:`translate(${tt*g},${-lift})`,style:'cursor:grab'});
+  const tri=[[0,0],[s,0],[s,h]];
+  el('polygon',{points:pts(tri),fill:'var(--body)','fill-opacity':.85},tg);
+  el('polygon',{points:pts(tri),fill:'var(--cut)','fill-opacity':cur.c*.9,stroke:'var(--ink)','stroke-opacity':cur.c,'stroke-width':sw,'stroke-linejoin':'round'},tg);
+  if(cur.c<1)el('polygon',{points:pts([[0,0],[g,0],[g+s,h],[s,h]]),fill:'none',stroke:'var(--ink)','stroke-width':sw,'stroke-linejoin':'round'});
+  // Höhe
+  if(cur.h>0){
+    const y2=h-h*cur.h;
+    el('line',{x1:s,y1:-h,x2:s,y2:-y2,stroke:cur.c>0?'var(--ink)':'#fff','stroke-width':sw*1.1,'stroke-dasharray':cur.c>0?'none':'.25 .18'});
+    if(cur.h>=1){
+      const q=.38;
+      el('polyline',{points:pts([[s+q,0],[s+q,q],[s,q]]),fill:'none',stroke:'#fff','stroke-width':.05});
+      el('circle',{cx:s+q/2,cy:-q/2,r:.06,fill:'#fff'});
+      const lb=el('text',{x:s+.25,y:-h/2,fill:'#fff','font-size':.7,class:'f','dominant-baseline':'middle'});
+      lb.textContent=showNum?'h = '+h:'h';
+    }
+  }
+  // Grundseite g (Bemaßung unter der Figur)
+  const x0=s*cur.t, yb=.55;
+  const dg=el('g',{stroke:'var(--ink)','stroke-width':.045});
+  el('line',{x1:x0,y1:yb,x2:x0+g,y2:yb},dg);
+  el('line',{x1:x0,y1:yb-.18,x2:x0,y2:yb+.18},dg);
+  el('line',{x1:x0+g,y1:yb-.18,x2:x0+g,y2:yb+.18},dg);
+  const gl=el('text',{x:x0+g/2,y:yb+.75,'text-anchor':'middle',fill:'var(--ink)','font-size':.7,class:'f'});
+  gl.textContent=showNum?'g = '+g:'g';
+  // Ergebnis: Rechteck hervorheben
+  if(cur.f>0){
+    el('rect',{x:s,y:-h,width:g,height:h,fill:'none',stroke:'var(--cut)','stroke-width':.1,'stroke-opacity':cur.f,'stroke-linejoin':'round'});
+  }
+  tg.addEventListener('pointerdown',drag);
+}
+
+function ui(){
+  cap.innerHTML=steps[step].txt();
+  dots.innerHTML=steps.map((_,i)=>`<i class="${i<=step?'a':''}"></i>`).join('');
+  document.getElementById('back').disabled=step===0;
+  document.getElementById('next').textContent=step===steps.length-1?'Von vorn ↺':'Weiter ▶';
+  document.getElementById('grid').classList.toggle('on',showGrid);
+  }
+function go(i){
+  step=i;ui();
+  from={...cur};to={...steps[i].st};
+  const far=Math.abs(to.t-from.t);
+  dur=reduce?1:(far>0?1800*far:700);t0=performance.now();
+  requestAnimationFrame(tick);
+}
+function tick(now){
+  if(!to)return;
+  const k=Math.min(1,(now-t0)/dur), e=ease(k);
+  // erst Höhe/Schnitt, Ergebnis-Rahmen erst am Ende
+  for(const key in to)cur[key]=from[key]+(to[key]-from[key])*e;
+  draw();
+  if(k<1)requestAnimationFrame(tick);else{to=null}
+}
+// Dreieck mit dem Finger verschieben
+function drag(ev){
+  if(step<2)return;
+  ev.preventDefault();to=null;
+  const r=svg.getBoundingClientRect(),vb=svg.viewBox.baseVal;
+  const sc=Math.max(vb.width/r.width,vb.height/r.height);
+  const sx=ev.clientX,st=cur.t;
+  const mv=e=>{cur.t=Math.max(0,Math.min(1,st+(e.clientX-sx)*sc/g));cur.f=cur.t>.98?1:0;draw()};
+  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);go(cur.t>.5?(cur.t>.98&&step===4?4:3):2)};
+  addEventListener('pointermove',mv);addEventListener('pointerup',up);
+}
+document.getElementById('next').onclick=()=>go(step===steps.length-1?0:step+1);
+document.getElementById('back').onclick=()=>step>0&&go(step-1);
+document.getElementById('new').onclick=()=>{
+  const r=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+  let ng,nh,ns;do{ng=r(4,8);nh=r(3,5);ns=r(1,Math.min(4,ng-1))}while(ng===g&&nh===h&&ns===s);
+  g=ng;h=nh;s=ns;cur={...steps[0].st};to=null;step=0;ui();draw();
+};
+document.getElementById('grid').onclick=()=>{showGrid=!showGrid;ui();draw()};
+document.getElementById('fs').onclick=()=>{const d=document.documentElement;try{(d.requestFullscreen||d.webkitRequestFullscreen).call(d)}catch(e){}};
+addEventListener('keydown',e=>{if(['ArrowRight',' ','PageDown','Enter'].includes(e.key)){e.preventDefault();document.getElementById('next').click()}
+  if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();document.getElementById('back').click()}});
+ui();draw();
+}
+</script>
+</body>
+</html>
