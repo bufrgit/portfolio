@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Flächeninhalt Trapez</title>
+<style>
+:root{--bg:#f4f2ee;--ink:#16181d;--mut:#5b5f66;--body:#3d6b9e;--cut:#c8371e;--grid:#d9d5cd;--btn:#fff;--line:#c9c4ba;--card:#fff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+#anim{height:100vh;height:100svh;display:flex;flex-direction:column;-webkit-user-select:none;user-select:none}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px 0;flex-wrap:wrap}
+h1{font-size:clamp(20px,3vw,30px);margin:0;flex:1}
+.jump{display:flex;gap:8px}
+.jump a{color:var(--body);font-weight:600;text-decoration:none;padding:6px 10px;border-radius:8px;border:2px solid var(--line);background:var(--btn);font-size:16px}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 20px;min-height:0}
+svg{width:100%;height:100%;max-height:68vh;touch-action:none}
+#cap{text-align:center;font-size:clamp(20px,3.2vw,34px);font-weight:600;min-height:2.8em;padding:0 20px;display:flex;align-items:center;justify-content:center}
+#cap b{color:var(--cut)}
+.f{font-family:"Cambria Math","Times New Roman",serif;font-style:italic;font-weight:600}
+.frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 .2em;line-height:1.1}
+.frac>span:first-child{border-bottom:2px solid currentColor;padding:0 .15em}
+nav{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:12px 20px 18px}
+button{font:inherit;font-size:18px;min-height:52px;padding:0 20px;border-radius:12px;border:2px solid var(--line);background:var(--btn);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:#fff;border-color:var(--ink);min-width:150px}
+button.on{border-color:var(--body);color:var(--body);font-weight:600}
+button:disabled{opacity:.35}
+button:focus-visible{outline:3px solid var(--cut);outline-offset:2px}
+#dots{display:flex;gap:8px;align-items:center}
+#dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}
+#dots i.a{background:var(--ink)}
+section.doc{max-width:1200px;margin:0 auto;padding:28px 20px}
+section.doc h2{font-size:clamp(22px,3vw,30px);margin:0 0 14px}
+section.doc h3{font-size:20px;margin:22px 0 8px;color:var(--mut)}
+.book{display:block;width:100%;max-width:900px;height:auto;background:#fff;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.12);margin:0 auto 16px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+th,td{border-bottom:1px solid var(--grid);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:var(--ink);color:#fff;font-size:16px}
+td.task{width:55%}
+td.sol img{width:auto;max-width:100%}
+td img{display:block;width:100%;height:auto}
+.ref{font-weight:700;font-size:15px;color:var(--body);margin-bottom:4px}
+.sol{position:relative}
+.sol img{transition:opacity .25s}
+table.hide .sol img,table.hide .sol .note{opacity:0}
+.sol .show{display:none}
+table.hide .sol .show{display:block;position:absolute;inset:8px;margin:auto;height:44px;width:fit-content;font-size:16px;min-height:44px}
+.sol.open img,.sol.open .note{opacity:1!important}
+.sol.open .show{display:none!important}
+.note{margin-top:6px;padding:8px 10px;border-left:4px solid var(--cut);background:#fbeae6;font-size:16px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto}}
+@media print{#anim{display:none}table.hide .sol img,table.hide .sol .note{opacity:1}.sol .show,.bar button{display:none!important}}
+</style>
+</head>
+<body>
+<div id="anim">
+<header><h1>Flächeninhalt des Trapezes</h1><div id="dots"></div>
+  <div class="jump"><a href="#merk">Merkkasten</a><a href="#aufg">Aufgaben</a></div></header>
+<div id="stage"><svg id="svg" aria-label="Zwei gleiche Trapeze werden zu einem Parallelogramm zusammengelegt"></svg></div>
+<div id="cap"></div>
+<nav>
+  <button id="back" aria-label="Zurück">◀ Zurück</button>
+  <button id="next" class="main">Weiter ▶</button>
+  <button id="new">Neues Beispiel</button>
+  <button id="grid">Kästchen</button>
+  <button id="fs">Vollbild</button>
+</nav>
+</div>
+
+<section class="doc" id="merk">
+  <h2>Merkkasten (S. 76)</h2>
+  <img class="book" src="trapez/merkkasten.png" alt="Wissen: Flächeninhalt eines Trapezes A = (a + c) · h / 2">
+  <h3>Beispiel</h3>
+  <img class="book" src="trapez/beispiel.png" alt="Beispiel 1: Flächeninhalt eines Trapezes bestimmen">
+</section>
+
+<section class="doc" id="aufg">
+  <h2>Übungsaufgaben (S. 77)</h2>
+  <div class="bar"><button id="allsol">Alle Lösungen zeigen</button><a class="jump" href="#anim" style="text-decoration:none"><span style="color:var(--body);font-weight:600">▲ zur Animation</span></a></div>
+  <table id="tab" class="hide">
+    <thead><tr><th>Aufgabe</th><th>Lösung</th></tr></thead>
+    <tbody>
+      <tr><td colspan="2" style="background:#eef3e6;font-weight:700">Basisaufgaben</td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 1</div><img src="trapez/a1.png" alt="S. 77 Nr. 1"></td><td class="sol"><img src="trapez/l1.png" alt="Lösung Nr. 1"><button class="show">Lösung zeigen</button></td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 2</div><img src="trapez/a2.png" alt="S. 77 Nr. 2"></td><td class="sol"><img src="trapez/l2.png" alt="Lösung Nr. 2"><button class="show">Lösung zeigen</button></td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 3</div><img src="trapez/a3.png" alt="S. 77 Nr. 3"></td><td class="sol"><img src="trapez/l3.png" alt="Lösung Nr. 3"><button class="show">Lösung zeigen</button></td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 4</div><img src="trapez/a4.png" alt="S. 77 Nr. 4"></td><td class="sol"><img src="trapez/l4.png" alt="Lösung Nr. 4"><button class="show">Lösung zeigen</button></td></tr>
+      <tr><td colspan="2" style="background:#e6eef7;font-weight:700">Weiterführende Aufgaben</td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 5</div><img src="trapez/a5.png" alt="S. 77 Nr. 5"></td><td class="sol"><img src="trapez/l5.png" alt="Lösung Nr. 5"><div class="note"><b>Achtung, Fehler im Lösungsheft:</b> Bei a) ist A = 9 cm² richtig, nicht 4,5 cm². Es gilt a = 2, c = 4, h = 3 (1 Einheit = 2 Kästchen = 1 cm), also A = (2 + 4) · 3 : 2 = 9 cm².</div><button class="show">Lösung zeigen</button></td></tr>
+      <tr><td class="task"><div class="ref">S. 77, Nr. 6</div><img src="trapez/a6.png" alt="S. 77 Nr. 6"></td><td class="sol"><img src="trapez/l6.png" alt="Lösung Nr. 6"><div class="note" style="border-color:var(--line);background:#f1efea">① = a), ② = b), ③ = c)</div><button class="show">Lösung zeigen</button></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<script>
+{
+const svg=document.getElementById('svg'),cap=document.getElementById('cap'),dots=document.getElementById('dots');
+const NS='http://www.w3.org/2000/svg';
+// Trapez: unten a (von 0 bis a), oben c (von d bis d+c), Höhe h
+let a=6,c=3,h=3,d=1,showGrid=false,step=0;
+const fr=(z,n)=>`<span class="frac"><span>${z}</span><span>${n}</span></span>`;
+const steps=[
+ {st:{h:0,k:0,t:0,f:0,p:0},txt:()=>'Ein Trapez mit den parallelen Seiten <span class="f">&nbsp;a&nbsp;</span> und <span class="f">&nbsp;c</span>'},
+ {st:{h:1,k:0,t:0,f:0,p:0},txt:()=>'Die Höhe <span class="f">&nbsp;h&nbsp;</span> ist der Abstand der parallelen Seiten.'},
+ {st:{h:1,k:1,t:0,f:0,p:0},txt:()=>'Wir nehmen ein &nbsp;<b>zweites, gleiches Trapez</b>&nbsp; dazu.'},
+ {st:{h:1,k:1,t:1,f:0,p:0},txt:()=>'Wir drehen es und legen es an.'},
+ {st:{h:1,k:1,t:1,f:1,p:0},txt:()=>'Ein Parallelogramm mit Grundseite&nbsp;<span class="f">a + c</span>&nbsp;und Höhe&nbsp;<span class="f">h</span>:&nbsp; <span class="f">A = (a + c) · h</span>'},
+ {st:{h:1,k:1,t:1,f:1,p:1},txt:()=>'Das Trapez ist genau die Hälfte: &nbsp;<span class="f">A = '+fr('(a + c) · h','2')+'</span>'}
+];
+let cur={...steps[0].st},from=null,to=null,t0=0,dur=0;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ease=x=>x<.5?2*x*x:1-((-2*x+2)**2)/2;
+const el=(n,at,p)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);(p||svg).appendChild(e);return e};
+const pts=A=>A.map(p=>p[0]+','+(-p[1])).join(' ');
+const sw=.07;
+
+function dim(x1,x2,yb,label,col){ // Bemaßung unter/über der Figur (yb in SVG-Koordinaten)
+  const g=el('g',{stroke:col||'var(--ink)','stroke-width':.045});
+  el('line',{x1,y1:yb,x2,y2:yb},g);
+  el('line',{x1,y1:yb-.18,x2:x1,y2:yb+.18},g);
+  el('line',{x1:x2,y1:yb-.18,x2,y2:yb+.18},g);
+  const t=el('text',{x:(x1+x2)/2,y:yb+(yb>0?.75:-.35),'text-anchor':'middle',fill:col||'var(--ink)','font-size':.7,class:'f',stroke:'none'});
+  t.textContent=label;
+}
+function draw(){
+  const X=a+c+d, off=a+1.2; // X: Verschiebung für die gedrehte Lage
+  const right=Math.max(a+c, d+c+a, off+Math.max(a,d+c)), left=Math.min(0,d)-1.2;
+  svg.setAttribute('viewBox',`${left} ${-(h+1.4)} ${right-left+1.2} ${h+3}`);
+  svg.innerHTML='';
+  if(showGrid){
+    const gg=el('g',{stroke:'var(--grid)','stroke-width':.035});
+    for(let x=Math.floor(left);x<=right+1.2;x++)el('line',{x1:x,y1:-(h+1.4),x2:x,y2:1.6},gg);
+    for(let y=-1;y<=h+1;y++)el('line',{x1:left,y1:-y,x2:right+1.2,y2:-y},gg);
+  }
+  const T=[[0,0],[a,0],[d+c,h],[d,h]];
+  // Original-Trapez
+  el('polygon',{points:pts(T),fill:'var(--body)','fill-opacity':.85,stroke:'var(--ink)','stroke-width':sw,'stroke-linejoin':'round'});
+  // Höhe
+  if(cur.h>0){
+    const xh=Math.max(0,d)+ .35*Math.min(Math.min(d+c,a)-Math.max(0,d),99);
+    const y2=h-h*cur.h;
+    el('line',{x1:xh,y1:-h,x2:xh,y2:-y2,stroke:'#fff','stroke-width':sw*1.1,'stroke-dasharray':'.25 .18'});
+    if(cur.h>=1){
+      const q=.38;
+      el('polyline',{points:pts([[xh+q,0],[xh+q,q],[xh,q]]),fill:'none',stroke:'#fff','stroke-width':.05});
+      el('circle',{cx:xh+q/2,cy:-q/2,r:.06,fill:'#fff'});
+      const lb=el('text',{x:xh+.22,y:-h/2,fill:'#fff','font-size':.7,class:'f','dominant-baseline':'middle'});
+      lb.textContent='h';
+    }
+  }
+  // zweites Trapez: Start rechts daneben (ungedreht), Ziel: um 180° gedreht und angelegt
+  if(cur.k>0){
+    const G=[(0+a+d+c+d)/4,h/2];
+    const S=[G[0]+off,G[1]], E=[X-G[0],h-G[1]];
+    const t=cur.t, lift=Math.sin(Math.PI*t)*.8;
+    const cx=S[0]+(E[0]-S[0])*t, cy=S[1]+(E[1]-S[1])*t+lift, ang=180*t;
+    const g2=el('g',{transform:`translate(${cx},${-cy}) rotate(${-ang}) translate(${-G[0]},${G[1]})`,style:'cursor:grab','fill-opacity':1,opacity:cur.k});
+    el('polygon',{points:pts(T),fill:'var(--cut)','fill-opacity':.8,stroke:'var(--ink)','stroke-width':sw,'stroke-linejoin':'round'},g2);
+    // Beschriftung der parallelen Seiten am zweiten Trapez (aufrecht halten)
+    const lab=(x,y,s)=>{const tx=el('text',{x,y:-y,'text-anchor':'middle','font-size':.7,class:'f',fill:'var(--cut)',transform:`rotate(${ang} ${x} ${-y})`},g2);tx.textContent=s};
+    if(cur.t<.02){lab(a/2,-.75,'a');lab(d+c/2,h+.3,'c')}
+    g2.addEventListener('pointerdown',drag);
+  }
+  // Beschriftung des Original-Trapezes
+  const lt=(x,y,s,col)=>{const tx=el('text',{x,y:-y,'text-anchor':'middle','font-size':.7,class:'f',fill:col||'var(--ink)'});tx.textContent=s};
+  if(cur.f<.5){lt(a/2,-.75,'a');lt(d+c/2,h+.3,'c')}
+  if(cur.k>0&&cur.t>.98&&cur.f<.5){lt(d+c+a/2,h+.3,'a','var(--cut)');lt(a+c/2,-.75,'c','var(--cut)')}
+  // Parallelogramm hervorheben
+  if(cur.f>0){
+    el('polygon',{points:pts([[0,0],[a+c,0],[X,h],[d,h]]),fill:'none',stroke:'var(--cut)','stroke-width':.1,'stroke-opacity':cur.f,'stroke-linejoin':'round'});
+    const g=el('g',{opacity:cur.f});
+    svg.appendChild(g);
+    // Grundseite a + c unten bemaßt
+    const yb=.55;
+    const gg=el('g',{stroke:'var(--ink)','stroke-width':.045},g);
+    for(const [x1,x2] of [[0,a],[a,a+c]]){
+      el('line',{x1,y1:yb,x2,y2:yb},gg);el('line',{x1,y1:yb-.18,x2:x1,y2:yb+.18},gg);el('line',{x1:x2,y1:yb-.18,x2,y2:yb+.18},gg);
+    }
+    const t1=el('text',{x:a/2,y:yb+.75,'text-anchor':'middle','font-size':.7,class:'f',fill:'var(--body)'},g);t1.textContent='a';
+    const t2=el('text',{x:a+c/2,y:yb+.75,'text-anchor':'middle','font-size':.7,class:'f',fill:'var(--cut)'},g);t2.textContent='c';
+  }
+  // Hälfte betonen
+  if(cur.p>0){
+    el('polygon',{points:pts(T),fill:'none',stroke:'var(--ink)','stroke-width':.14,'stroke-opacity':cur.p,'stroke-linejoin':'round'});
+  }
+}
+
+function ui(){
+  cap.innerHTML=steps[step].txt();
+  dots.innerHTML=steps.map((_,i)=>`<i class="${i<=step?'a':''}"></i>`).join('');
+  document.getElementById('back').disabled=step===0;
+  document.getElementById('next').textContent=step===steps.length-1?'Von vorn ↺':'Weiter ▶';
+  document.getElementById('grid').classList.toggle('on',showGrid);
+}
+function go(i){
+  step=i;ui();
+  from={...cur};to={...steps[i].st};
+  const far=Math.abs(to.t-from.t);
+  dur=reduce?1:(far>0?2200*far:700);t0=performance.now();
+  requestAnimationFrame(tick);
+}
+function tick(now){
+  if(!to)return;
+  const k=Math.min(1,(now-t0)/dur), e=ease(k);
+  for(const key in to)cur[key]=from[key]+(to[key]-from[key])*e;
+  draw();
+  if(k<1)requestAnimationFrame(tick);else{to=null}
+}
+// zweites Trapez mit dem Finger hinüberziehen
+function drag(ev){
+  if(step<2)return;
+  ev.preventDefault();to=null;
+  const r=svg.getBoundingClientRect(),vb=svg.viewBox.baseVal;
+  const sc=Math.max(vb.width/r.width,vb.height/r.height);
+  const dist=Math.abs((a+1.2+(a+2*d+c)/4)-(a+c+d-(a+2*d+c)/4))||1;
+  const sx=ev.clientX,st=cur.t;
+  const mv=e=>{cur.t=Math.max(0,Math.min(1,st-(e.clientX-sx)*sc/dist));draw()};
+  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);go(cur.t>.5?Math.max(3,step):2)};
+  addEventListener('pointermove',mv);addEventListener('pointerup',up);
+}
+document.getElementById('next').onclick=()=>go(step===steps.length-1?0:step+1);
+document.getElementById('back').onclick=()=>step>0&&go(step-1);
+document.getElementById('new').onclick=()=>{
+  const r=(x,y)=>x+Math.floor(Math.random()*(y-x+1));
+  let na,nc,nh,nd;
+  do{na=r(4,7);nc=r(1,na-1);nh=r(2,4);nd=r(nc>=2?-1:0,na-nc)}while(na===a&&nc===c&&nh===h&&nd===d);
+  a=na;c=nc;h=nh;d=nd;cur={...steps[0].st};to=null;step=0;ui();draw();
+};
+document.getElementById('grid').onclick=()=>{showGrid=!showGrid;ui();draw()};
+document.getElementById('fs').onclick=()=>{const dd=document.documentElement;try{(dd.requestFullscreen||dd.webkitRequestFullscreen).call(dd)}catch(e){}};
+addEventListener('keydown',e=>{
+  if(document.getElementById('anim').getBoundingClientRect().bottom<200)return;
+  if(['ArrowRight',' ','PageDown','Enter'].includes(e.key)){e.preventDefault();document.getElementById('next').click()}
+  if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();document.getElementById('back').click()}});
+ui();draw();
+
+// Lösungen ein-/ausblenden
+const tab=document.getElementById('tab'),all=document.getElementById('allsol');
+document.querySelectorAll('.sol').forEach(td=>td.querySelector('.show').onclick=()=>td.classList.add('open'));
+document.querySelectorAll('.sol img').forEach(im=>im.onclick=()=>{if(!tab.classList.contains('hide'))return;im.parentNode.classList.toggle('open')});
+all.onclick=()=>{const hid=tab.classList.toggle('hide');document.querySelectorAll('.sol').forEach(td=>td.classList.remove('open'));all.textContent=hid?'Alle Lösungen zeigen':'Alle Lösungen verbergen';all.classList.toggle('on',!hid)};
+}
+</script>
+</body>
+</html>
