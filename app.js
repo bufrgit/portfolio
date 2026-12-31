@@ -232,11 +232,12 @@
   function render() {
     recompute(); renderHeader();
     const el = document.getElementById('view');
-    el.innerHTML = ({ overview: vOverview, add: vAdd, lots: vLots, history: vHistory, more: vMore })[view]();
+    el.innerHTML = ({ overview: vOverview, add: vAdd, lots: vLots, history: vHistory, news: vNews, more: vMore })[view]();
     if (view === 'add') bindAdd();
     if (view === 'more') bindMore();
     if (view === 'history') { bindHistory(); if (detailId) loadHistory(); }
     if (view === 'overview') { bindChart(); loadHistory(); }
+    if (view === 'news') { bindNews(); loadNews(); }
   }
 
   // ---------- Übersicht ----------
@@ -731,10 +732,97 @@
     } catch (err) { toast('Fehler: ' + err.message, 4000); }
   };
 
+  // ---------- News ----------
+  // Die Meldungen sammelt eine GitHub Action (tools/fetch-news.js), die App liest nur die fertige Datei.
+  const N = window.News, NKEY = 'pf.news';
+  const NEWS_URL = 'https://raw.githubusercontent.com/bufrgit/portfolio/news-data/news.json';
+  let news = null, newsAt = 0, newsErr = false, newsLoading = false, newsAll = false, newsLimit = 15;
+  let hours = [], hoursAt = 0;
+  const newsOpen = new Set();
+  try { news = JSON.parse(localStorage.getItem(NKEY)); } catch (e) { news = null; }
+  async function fetchHours() {
+    try {
+      const j = await fetchJSON('https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=60');
+      const rows = Object.values(j.result).find(Array.isArray);
+      return rows.map(c => [Math.min(c[0] * 1000 + N.HOUR, Date.now()), parseFloat(c[4])]);
+    } catch (e) { return (await fetchJSON('https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=eur&days=30')).prices; }
+  }
+  async function loadNews() {
+    const now = Date.now(), wantNews = now - newsAt > 5 * 6e4, wantHours = now - hoursAt > 10 * 6e4;
+    if (newsLoading || (!wantNews && !wantHours)) return;
+    newsLoading = true;
+    await Promise.all([
+      wantNews && fetchJSON(NEWS_URL).then(d => {
+        if (!Array.isArray(d.items)) throw new Error('Format');
+        news = d; newsErr = false;
+        try { localStorage.setItem(NKEY, JSON.stringify({ updated: d.updated, items: d.items.slice(0, 150) })); } catch (e) { /* voll */ }
+      }).catch(() => { newsErr = true; }).then(() => { newsAt = Date.now(); }),
+      wantHours && fetchHours().then(h => { hours = h; }).catch(() => { /* ohne Kursdaten weiter */ }).then(() => { hoursAt = Date.now(); })
+    ]);
+    newsLoading = false;
+    if (view === 'news') render();
+  }
+  const fMove = v => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+  function fAgo(t) {
+    const m = Math.max(0, Math.round((Date.now() - t) / 6e4));
+    if (m < 60) return 'vor ' + m + ' min';
+    if (m < 24 * 60) return 'vor ' + Math.round(m / 60) + ' Std.';
+    return new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + ', ' + new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  }
+  function newsRow(i, teaser) {
+    if (!/^https:\/\//.test(i.url)) return '';
+    return `<a class="news" href="${esc(i.url)}" target="_blank" rel="noopener noreferrer"><div>${esc(i.title)}</div>
+      ${teaser && i.teaser ? `<div class="mut sm">${esc(i.teaser)}</div>` : ''}
+      <div class="mut sm"><b>${esc(i.src)}</b> · ${fAgo(i.t)}${i.lang === 'en' ? ' · Englisch' : ''}</div></a>`;
+  }
+  function causeBlock(c) {
+    if (!c.items.length) return '<div class="mut sm" style="margin-top:8px">Dazu gibt es in den Quellen keine eindeutige Meldung.</div>';
+    return (c.topics.length ? `<div style="margin-top:8px"><span class="mut sm">Häufig genannt:</span> ${c.topics.map(t => `<span class="pill">${esc(t)}</span>`).join(' ')}</div>` : '') + c.items.map(i => newsRow(i)).join('');
+  }
+  function vNews() {
+    const items = news ? news.items : [], now = Date.now();
+    const ch = N.change24h(hours, now, price && now - priceTime < N.HOUR ? price : null);
+    let h = '<div class="card"><h2>Bitcoin in 24 Stunden</h2>';
+    if (!ch) h += `<div class="mut">${newsLoading || !hoursAt ? 'Kurs wird geladen…' : 'Keine Kursdaten verfügbar'}</div>`;
+    else {
+      h += `<div class="big ${sign(ch.pct)}">${fMove(ch.pct)}</div><div class="mut sm">${fEur(ch.from, 0)} → ${fEur(ch.to, 0)}</div>`;
+      if (Math.abs(ch.pct) >= N.MOVE_PCT) h += `<div style="margin-top:12px"><b>Mögliche Auslöser</b></div>` + (news ? causeBlock(N.causes(items, now - 30 * N.HOUR, now, ch.pct)) : '');
+      else h += `<div class="mut sm" style="margin-top:8px">Keine größere Bewegung. Ab ${N.MOVE_PCT} % stehen hier mögliche Auslöser.</div>`;
+    }
+    h += '</div>';
+
+    const days = news ? N.bigDays(hours, now) : [];
+    if (days.length) {
+      h += '<div class="card"><h2>Größere Bewegungen, letzte 30 Tage</h2>';
+      days.forEach(d => {
+        // Meldungen vom Vorabend bis zum Mittag danach, weil Artikel oft erst später erscheinen
+        const c = N.causes(items, d.start - 6 * N.HOUR, d.end + 12 * N.HOUR, d.pct);
+        h += `<details data-day="${d.start}" ${newsOpen.has(String(d.start)) ? 'open' : ''}><summary><span>${new Date(d.start).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}<span class="mut sm" style="display:block">${c.topics.length ? esc(c.topics.slice(0, 2).join(', ')) : c.items.length ? 'Artikel dazu' : 'kein klarer Auslöser'}</span></span><b class="${sign(d.pct)}">${fMove(d.pct)}</b></summary>${causeBlock(c)}</details>`;
+      });
+      h += '</div>';
+    }
+
+    h += `<div class="card"><h2>Nachrichten</h2><div class="seg">${[[false, 'Wichtig'], [true, 'Alle']].map(([k, l]) => `<button data-all="${k ? 1 : ''}" class="${k === newsAll ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    if (!news) h += `<div class="mut" style="padding:14px 0">${newsErr ? 'Nachrichten sind gerade nicht erreichbar.' : 'Nachrichten werden geladen…'}</div>`;
+    else {
+      const list = newsAll ? items : items.filter(N.important);
+      h += list.slice(0, newsLimit).map(i => newsRow(i, true)).join('') || '<div class="mut" style="padding:14px 0">Keine Meldungen.</div>';
+      if (list.length > newsLimit) h += '<button class="b w" id="nMore">Mehr anzeigen</button>';
+    }
+    h += '</div>';
+    if (news) h += `<div class="mut sm" style="padding:0 4px">Stand: ${fAgo(news.updated)}${newsErr ? ' (offline)' : ''}${now - news.updated > 12 * N.HOUR ? '. <span class="neg">Die Nachrichten wurden länger nicht aktualisiert.</span>' : ''}</div>`;
+    return h + '<div class="mut sm" style="padding:4px">Die Auslöser ordnet die App automatisch anhand von Zeitpunkt und Schlagzeilen zu. Sie sind Hinweise, kein Beweis für die Ursache.</div>';
+  }
+  function bindNews() {
+    document.querySelectorAll('[data-all]').forEach(b => { b.onclick = () => { newsAll = !!b.dataset.all; newsLimit = 15; render(); }; });
+    document.querySelectorAll('[data-day]').forEach(d => { d.ontoggle = () => { if (d.open) newsOpen.add(d.dataset.day); else newsOpen.delete(d.dataset.day); }; });
+    const m = document.getElementById('nMore'); if (m) m.onclick = () => { newsLimit += 15; render(); };
+  }
+
   window.APP = { go, backup, bookDiff, range: r => { chartRange = r; render(); }, mode: m => { chartMode = m; S.settings.overviewMode = m; save(); render(); }, lotFilter: l => { lotFilter = l; render(); }, toggleDust: () => { showDust = !showDust; render(); } };
 
   render();
-  fetchPrice().then(() => { if (view === 'overview' || view === 'lots') render(); });
+  fetchPrice().then(() => { if (view === 'overview' || view === 'lots' || view === 'news') render(); });
   setInterval(() => { if (document.visibilityState === 'visible') fetchPrice().then(() => { if (view === 'overview') render(); }); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fetchPrice().then(() => { if (view !== 'add') render(); }); });
 
