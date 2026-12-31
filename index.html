@@ -34,7 +34,7 @@ header .price{color:var(--mut);font-size:14px;text-align:right}
 .stat .l{color:var(--mut);font-size:12px}.stat .v{font-size:17px;font-weight:600}
 h2{font-size:15px;margin:2px 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
 nav{position:fixed;bottom:0;left:0;right:0;background:var(--nav);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0 12px;font-size:12px}
+nav button{flex:1;min-width:0;background:none;border:0;color:var(--mut);padding:10px 0 12px;font-size:12px}
 nav button b{display:block;font-size:21px;line-height:1.2;font-weight:400}
 nav button.on{color:var(--acc)}
 label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
@@ -60,6 +60,12 @@ button.danger{background:var(--warn-bg);color:var(--warn)}
 .tx{font-size:14px}.tx .r{text-align:right}
 .click{cursor:pointer}.click:active{opacity:.6}.chev{color:var(--mut);font-size:20px;margin-left:-2px}
 a{color:var(--acc)}
+a.news{display:block;color:var(--txt);text-decoration:none;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+a.news:last-child{border-bottom:0}a.news:active{opacity:.6}a.news .sm{margin-top:3px}
+details{border-bottom:1px solid var(--line)}details:last-child{border-bottom:0}
+summary{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;cursor:pointer;list-style:none}
+summary b{white-space:nowrap}details[open]{padding-bottom:10px}
+summary::-webkit-details-marker{display:none}
 </style>
 </head>
 <body>
@@ -70,11 +76,13 @@ a{color:var(--acc)}
   <button data-v="add"><b>＋</b>Erfassen</button>
   <button data-v="lots"><b>⧗</b>Steuer</button>
   <button data-v="history"><b>☰</b>Verlauf</button>
+  <button data-v="news"><b>▤</b>News</button>
   <button data-v="more"><b>⋯</b>Mehr</button>
 </nav>
 <input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,*/*" multiple class="hide">
 <input type="file" id="fileBackup" accept=".json,application/json,*/*" class="hide">
 <script src="core.js"></script>
+<script src="news.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

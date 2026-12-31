@@ -1,0 +1,53 @@
+# Sammelt halbstündlich Nachrichten für den Reiter „News“ und legt sie als news.json
+# auf dem Branch "news-data" ab (immer genau ein Commit). In Pull Requests nur Testlauf.
+name: News
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/news.yml', 'tools/fetch-news.js', 'news.js']
+  pull_request:
+    paths: ['.github/workflows/news.yml', 'tools/fetch-news.js', 'news.js', 'test/**']
+permissions:
+  contents: read
+concurrency:
+  group: news-${{ github.ref }}
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test test/*.test.js
+      - run: node tools/fetch-news.js - /tmp/news.json
+  update:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Feeds holen
+        run: |
+          mkdir -p /tmp/out
+          OLD=-
+          if [ -n "$(git ls-remote --heads origin news-data)" ]; then
+            git fetch --depth=1 origin news-data
+            git show FETCH_HEAD:news.json > /tmp/old.json
+            OLD=/tmp/old.json
+          fi
+          node tools/fetch-news.js "$OLD" /tmp/out/news.json
+      - name: Veröffentlichen
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout --orphan news-data-new
+          git rm -rfq --cached .
+          cp /tmp/out/news.json news.json
+          git add -f news.json
+          git commit -qm 'News aktualisiert'
+          git push -f origin HEAD:news-data
